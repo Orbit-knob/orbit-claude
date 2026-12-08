@@ -7,7 +7,7 @@ Tu ORBIT vibra y te avisa cuando **Claude Code termina** o **necesita tu permiso
 Dentro de Claude Code:
 
 ```
-/plugin marketplace add OWNER/orbit-claude
+/plugin marketplace add orbit-knob/orbit-claude
 /plugin install orbit@orbit
 ```
 
@@ -33,4 +33,4 @@ El nombre de la carpeta del proyecto, el tipo de aviso ("Necesita tu permiso"…
 
 ---
 
-**English:** ORBIT plugin for Claude Code — your ORBIT buzzes when Claude finishes or needs permission. Install with `/plugin marketplace add OWNER/orbit-claude` and `/plugin install orbit@orbit`, then pair with `/orbit:pair <code>` (code shown on ORBIT under Settings → Connect Claude Code).
+**English:** ORBIT plugin for Claude Code — your ORBIT buzzes when Claude finishes or needs permission. Install with `/plugin marketplace add orbit-knob/orbit-claude` and `/plugin install orbit@orbit`, then pair with `/orbit:pair <code>` (code shown on ORBIT under Settings → Connect Claude Code).
