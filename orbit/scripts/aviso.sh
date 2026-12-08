@@ -43,7 +43,7 @@ else:
     k, t = "other", (msg or "Aviso")[:160]
 print(c.get("relay", "https://orbit-relay.orbitrelay.workers.dev").rstrip("/"))
 print(c.get("token", ""))
-print(json.dumps({"t": proj[:40], "m": t, "k": k}, ensure_ascii=False))
+print(json.dumps({"t": proj[:40], "m": t, "k": k, "sid": str(d.get("session_id") or "")[:40]}, ensure_ascii=False))
 ')
 [ -n "$OUT" ] || exit 0
 RELAY=$(printf '%s\n' "$OUT" | sed -n 1p)
