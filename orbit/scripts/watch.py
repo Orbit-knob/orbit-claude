@@ -53,6 +53,9 @@ def procs():
 
 SESS = os.path.join(os.path.dirname(PROJ), "sessions")
 
+STATUS = {}
+BG = "Trabajando en segundo plano"
+
 def sessions_exact():
     """Claude Code deja ~/.claude/sessions/<pid>.json con el id de la sesion: lo fiable (no se repiten)."""
     res = {}
@@ -68,6 +71,7 @@ def sessions_exact():
             f = glob.glob(os.path.join(PROJ, "*", sid + ".jsonl"))
             if f:
                 res[sid] = (o.get("cwd") or os.readlink(f"/proc/{pid}/cwd"), f[0])
+                STATUS[sid] = str(o.get("status") or "")  # busy / idle: lo que dice el propio Claude Code
         except Exception:
             pass
     return res
@@ -159,6 +163,7 @@ import threading
 threading.Thread(target=wants, daemon=True).start()
 threading.Thread(target=videos, daemon=True).start()
 sent, seen, idle_since = {}, {}, None
+bgc, bgsent = {}, {}
 while True:
     if not conf()[0]:
         sys.exit(0)  # desconectado
@@ -171,21 +176,51 @@ while True:
         sys.exit(0)
     busy = False
     for sid, (cwd, path) in live.items():
-        if hooked(sid):
-            continue
         try:
             mt = os.path.getmtime(path)
         except OSError:
             continue
         age = time.time() - mt
+        live_busy = STATUS.get(sid) == "busy"
+        if hooked(sid):
+            # de estas se ocupan los hooks, salvo una cosa: Claude ya contesto ("Ha terminado") pero sigue ocupado
+            # (ayudantes o tareas en segundo plano). Eso los hooks no lo dicen: se mira aqui y se corrige.
+            try:
+                if live_busy and age > 15:
+                    c = bgc.get(sid)
+                    if not c or c[0] != mt:
+                        objs, title = read_events(path)
+                        c = bgc[sid] = (mt, state(objs, age), title, context_of(objs))
+                    if c[1][0] == "listo" and bgsent.get(sid) != mt:
+                        body = {"sid": sid, "n": name_for(cwd, c[2]), "s": "trabajando", "t": BG, "c": folder_key(cwd)}
+                        if c[3]:
+                            body["ctx"] = c[3]
+                        if call("/v1/sess", body) is not None:
+                            bgsent[sid] = mt
+                elif sid in bgsent and not live_busy:  # ahora si ha terminado
+                    del bgsent[sid]
+                    objs, title = read_events(path)
+                    s, t, f = state(objs, age)
+                    if s == "listo":
+                        body = {"sid": sid, "n": name_for(cwd, title), "s": s, "t": t, "c": folder_key(cwd)}
+                        if f:
+                            body["f"] = f
+                        call("/v1/sess", body)
+                elif sid in bgsent and age <= 15:
+                    del bgsent[sid]  # vuelve a moverse: los hooks lo cuentan
+            except Exception:
+                pass
+            continue
         busy = busy or age < 120
         # solo se lee si el archivo ha cambiado (o para pasar de "trabajando" a "esperando" cuando lleva rato quieto)
         last = seen.get(sid)
-        if last and last[0] == mt and not (last[1] < 90 <= age) and time.time() - sent.get(sid, (None, 0))[1] < 600:
+        if last and last[0] == mt and not (last[1] < 90 <= age) and not (last[1] <= 15 < age) and last[2] == live_busy and time.time() - sent.get(sid, (None, 0))[1] < 600:
             continue
         objs, title = read_events(path)
         s, t, f = state(objs, age)
-        seen[sid] = (mt, age)
+        if s == "listo" and live_busy and age > 15:  # contesto, pero sigue con cosas en segundo plano
+            s, t, f = "trabajando", BG, ""
+        seen[sid] = (mt, age, live_busy)
         ctx = context_of(objs)
         key = (s, t, title, (ctx or {}).get("p"))
         if sent.get(sid, (None, 0))[0] != key or time.time() - sent[sid][1] >= 600:
