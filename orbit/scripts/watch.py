@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Vigilante de ORBIT: mira que sesiones de Claude Code hay abiertas en esta maquina (tambien las que se
+abrieron antes de instalar el plugin) y le cuenta a ORBIT en que estan. Solo lee las conversaciones de
+~/.claude/projects; manda el nombre, el estado y la ultima frase. Se va solo si no hay sesiones en 30 min.
+Uno por usuario (con cerrojo)."""
+import fcntl, glob, json, os, re, subprocess, sys, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from common import CACHE, call, conf, folder_key, short, clean, tool_text, read_tail, title_of, name_for, last_reply
+
+PROJ = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects")
+os.makedirs(CACHE, exist_ok=True)
+lock = open(os.path.join(CACHE, "watch.lock"), "w")
+try:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    sys.exit(0)  # ya hay uno
+lock.write(str(os.getpid()))
+lock.flush()
+UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+def procs():
+    """[(pid, cwd, args)] de las sesiones de Claude Code abiertas (no las de -p)."""
+    out = []
+    if os.path.isdir("/proc"):
+        for p in os.listdir("/proc"):
+            if not p.isdigit():
+                continue
+            try:
+                comm = open(f"/proc/{p}/comm").read().strip()
+                args = open(f"/proc/{p}/cmdline", "rb").read().decode("utf-8", "replace").split("\0")
+                if comm != "claude" and not (args and os.path.basename(args[0]) == "claude") and not any("@anthropic-ai/claude-code" in a for a in args[:2]):
+                    continue
+                if any(a in ("-p", "--print", "-v", "--version", "-h", "--help") for a in args) or (len(args) > 1 and args[1] in ("plugin", "mcp", "config", "update", "doctor", "install")):
+                    continue
+                out.append((int(p), os.readlink(f"/proc/{p}/cwd"), args))
+            except Exception:
+                pass
+    else:  # macOS
+        try:
+            ps = subprocess.run(["ps", "-axo", "pid=,args="], capture_output=True, text=True, timeout=5).stdout
+            for ln in ps.splitlines():
+                pid, _, a = ln.strip().partition(" ")
+                args = a.split()
+                if not args or os.path.basename(args[0]) != "claude" or any(x in ("-p", "--print") for x in args):
+                    continue
+                cw = subprocess.run(["lsof", "-a", "-p", pid, "-d", "cwd", "-Fn"], capture_output=True, text=True, timeout=5).stdout
+                cwd = next((x[1:] for x in cw.splitlines() if x.startswith("n")), None)
+                if cwd:
+                    out.append((int(pid), cwd, args))
+        except Exception:
+            pass
+    return out
+
+def sessions():
+    """{sid: (cwd, ruta)} de las sesiones vivas."""
+    by = {}
+    for pid, cwd, args in procs():
+        by.setdefault(cwd, []).append(args)
+    res = {}
+    now = time.time()
+    for cwd, lst in by.items():
+        d = os.path.join(PROJ, re.sub(r"[^A-Za-z0-9]", "-", cwd))
+        files = sorted(glob.glob(os.path.join(d, "*.jsonl")), key=lambda f: -os.path.getmtime(f))
+        files = [f for f in files if now - os.path.getmtime(f) < 14 * 86400]
+        want = []
+        for args in lst:  # --resume <id>: esa
+            for i, a in enumerate(args):
+                if a in ("--resume", "-r") and i + 1 < len(args) and UUID.match(args[i + 1]):
+                    want.append(os.path.join(d, args[i + 1] + ".jsonl"))
+        for f in files:
+            if len(want) >= len(lst):
+                break
+            if f not in want:
+                want.append(f)
+        for f in want[: len(lst)]:
+            if os.path.exists(f):
+                res[os.path.basename(f)[:-6]] = (cwd, f)
+    return res
+
+def state(path):
+    lines = read_tail(path)
+    age = time.time() - os.path.getmtime(path)
+    s, t, f = "abierta", "", ""
+    for ln in reversed(lines):
+        try:
+            o = json.loads(ln)
+        except Exception:
+            continue
+        if o.get("type") not in ("user", "assistant") or o.get("isMeta"):
+            continue
+        c = (o.get("message") or {}).get("content")
+        if o["type"] == "assistant" and isinstance(c, list):
+            tools = [x for x in c if x.get("type") == "tool_use"]
+            if tools:
+                tu = tools[-1]
+                if age < 90:
+                    s, t = "trabajando", tool_text(tu.get("name", ""), tu.get("input"))
+                else:
+                    s, t = "esperando", "Esperando (quizá te pide algo en el terminal)"
+            else:
+                r = last_reply([ln])
+                s, t, f = "listo", short(r), clean(r)
+            break
+        if o["type"] == "user":
+            if isinstance(c, list) and any(x.get("type") == "tool_result" for x in c):
+                s, t = ("trabajando", "Trabajando") if age < 90 else ("esperando", "Esperando")
+            else:
+                txt = c if isinstance(c, str) else " ".join(x.get("text", "") for x in (c or []) if isinstance(x, dict))
+                if txt.startswith("<"):
+                    continue  # avisos internos, no lo que escribiste
+                s, t = ("pensando", short(txt)) if age < 600 else ("esperando", short(txt))
+            break
+    return s, t, f, title_of(lines)
+
+def hooked(sid):
+    p = os.path.join(CACHE, "hooked", sid)
+    return os.path.exists(p) and time.time() - os.path.getmtime(p) < 7 * 86400
+
+sent, idle_since = {}, None
+while True:
+    if not conf()[0]:
+        sys.exit(0)  # desconectado
+    live = sessions()
+    if live:
+        idle_since = None
+    elif idle_since is None:
+        idle_since = time.time()
+    elif time.time() - idle_since > 1800:
+        sys.exit(0)
+    for sid, (cwd, path) in live.items():
+        if hooked(sid):
+            continue
+        s, t, f, title = state(path)
+        key = (s, t, title)
+        if sent.get(sid, (None, 0))[0] == key and time.time() - sent[sid][1] < 600:
+            continue
+        body = {"sid": sid, "n": name_for(cwd, title), "s": s, "t": t, "c": folder_key(cwd)}
+        if f:
+            body["f"] = f
+        if call("/v1/sess", body) is not None:
+            sent[sid] = (key, time.time())
+    for sid in [k for k in sent if k not in live]:  # se cerro
+        call("/v1/sess", {"sid": sid, "s": "end", "c": ""})
+        del sent[sid]
+    time.sleep(10)

@@ -60,7 +60,7 @@ for line in sys.stdin:
         if ON:
             caps["experimental"] = {"claude/channel": {}, "claude/channel/permission": {}}
         out({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": (m.get("params") or {}).get("protocolVersion", "2025-06-18"),
-             "capabilities": caps, "serverInfo": {"name": "orbit", "version": "1.3.0"}, "instructions": INSTR if ON else ""}})
+             "capabilities": caps, "serverInfo": {"name": "orbit", "version": "1.4.0"}, "instructions": INSTR if ON else ""}})
         if ON:
             threading.Thread(target=listen, daemon=True).start()
     elif meth == "notifications/claude/channel/permission_request":
