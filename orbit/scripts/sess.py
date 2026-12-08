@@ -3,7 +3,7 @@
 Manda: nombre, estado, una frase corta y, al terminar, la respuesta (para leerla o escucharla en ORBIT)."""
 import json, os, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import send_chat, CACHE, call, folder_key, short, prose, short_prose, tool_text, read_events, name_for, last_reply, mark_hooked, conf, context_of
+from common import limit_of, limit_from_text, send_chat, CACHE, call, folder_key, short, prose, short_prose, tool_text, read_events, name_for, last_reply, mark_hooked, conf, context_of
 
 try:
     ev = json.load(sys.stdin)
@@ -61,6 +61,9 @@ elif name == "Stop":
     if isinstance(lam, str) and lam.strip() and objs is not None and (last_reply(objs) or "").strip()[:80] != lam.strip()[:80]:
         objs = list(objs) + [{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": lam}]}}]
     due = True
+    lim = limit_of(objs) or ({"t": limit_from_text(lam)} if limit_from_text(lam) else None)
+    if lim:  # no ha terminado: se ha quedado sin cupo
+        s, t, f = "limite", lim["t"], ""
 elif name == "SessionEnd":
     s = "end"
 if not s:

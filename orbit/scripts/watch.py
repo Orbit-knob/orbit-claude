@@ -5,7 +5,7 @@ abrieron antes de instalar el plugin) y le cuenta a ORBIT en que estan. Solo lee
 Uno por usuario (con cerrojo)."""
 import fcntl, glob, json, os, re, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import prepare_videos, send_chat, CACHE, call, conf, folder_key, short, prose, short_prose, tool_text, read_events, name_for, last_reply, context_of, send_big
+from common import limit_of, limit_once, prepare_videos, send_chat, CACHE, call, conf, folder_key, short, prose, short_prose, tool_text, read_events, name_for, last_reply, context_of, send_big
 
 PROJ = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects")
 os.makedirs(CACHE, exist_ok=True)
@@ -137,6 +137,11 @@ def hooked(sid):
     p = os.path.join(CACHE, "hooked", sid)
     return os.path.exists(p) and time.time() - os.path.getmtime(p) < 7 * 86400
 
+def limit_notice(sid, name, lim):
+    """El aviso de 'limite alcanzado', una sola vez por limite (si ya lo mando el hook, no se repite)."""
+    if limit_once(lim["t"]):
+        call("/v1/event", {"t": name.split(" · ")[0][:40], "m": lim["t"], "k": "limit", "sid": sid})
+
 def wants():
     """ORBIT pide ver en grande una foto o un video de la conversacion (al tocarlo): se convierte y se le manda."""
     while True:
@@ -164,6 +169,7 @@ threading.Thread(target=wants, daemon=True).start()
 threading.Thread(target=videos, daemon=True).start()
 sent, seen, idle_since = {}, {}, None
 bgc, bgsent = {}, {}
+limc, limsent = {}, {}
 while True:
     if not conf()[0]:
         sys.exit(0)  # desconectado
@@ -186,6 +192,19 @@ while True:
             # de estas se ocupan los hooks, salvo una cosa: Claude ya contesto ("Ha terminado") pero sigue ocupado
             # (ayudantes o tareas en segundo plano). Eso los hooks no lo dicen: se mira aqui y se corrige.
             try:
+                lc = limc.get(sid)
+                if not lc or lc[0] != mt:
+                    lo, ltitle = read_events(path)
+                    lc = limc[sid] = (mt, limit_of(lo), ltitle, context_of(lo))
+                if lc[1] and lc[1]["at"] > time.time():  # parada por el limite de uso: se dice (y se avisa una vez)
+                    if limsent.get(sid) != lc[1]["at"]:
+                        body = {"sid": sid, "n": name_for(cwd, lc[2]), "s": "limite", "t": lc[1]["t"], "c": folder_key(cwd)}
+                        if lc[3]:
+                            body["ctx"] = lc[3]
+                        if call("/v1/sess", body) is not None:
+                            limsent[sid] = lc[1]["at"]
+                            limit_notice(sid, name_for(cwd, lc[2]), lc[1])
+                    continue
                 if live_busy and age > 15:
                     c = bgc.get(sid)
                     if not c or c[0] != mt:
@@ -220,6 +239,12 @@ while True:
         s, t, f = state(objs, age)
         if s == "listo" and live_busy and age > 15:  # contesto, pero sigue con cosas en segundo plano
             s, t, f = "trabajando", BG, ""
+        lim = limit_of(objs)
+        if lim:
+            s, t, f = "limite", lim["t"], ""
+            if limsent.get(sid) != lim["at"]:
+                limsent[sid] = lim["at"]
+                limit_notice(sid, name_for(cwd, title), lim)
         seen[sid] = (mt, age, live_busy)
         ctx = context_of(objs)
         key = (s, t, title, (ctx or {}).get("p"))

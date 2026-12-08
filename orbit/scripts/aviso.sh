@@ -5,7 +5,7 @@ CONF="${ORBIT_CONF:-$HOME/.config/orbit/claude.json}"
 [ -r "$CONF" ] || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
 command -v curl >/dev/null 2>&1 || exit 0
-OUT=$(CONF="$CONF" python3 -c '
+OUT=$(CONF="$CONF" SCRIPTS="$(dirname "$0")" python3 -c '
 import sys, json, os
 try: d = json.load(sys.stdin)
 except Exception: d = {}
@@ -21,7 +21,17 @@ if ev == "Stop":
     # lo ultimo que ha dicho Claude, resumido (si se quiere: "detalle": false lo quita)
     # (lo da el propio aviso: el archivo de la conversacion aun no tiene la respuesta nueva y saldria la anterior)
     lam = d.get("last_assistant_message")
-    if c.get("detalle", True) and isinstance(lam, str) and lam.strip():
+    lim = None
+    try:
+        sys.path.insert(0, os.environ.get("SCRIPTS", ""))
+        import common
+        lim = common.limit_from_text(lam)
+    except Exception:
+        pass
+    if lim:  # no ha terminado: se ha quedado sin cupo. Una vez por limite (lo comparte con el vigilante)
+        if not common.limit_once(lim): sys.exit(0)
+        k, t = "limit", lim
+    elif c.get("detalle", True) and isinstance(lam, str) and lam.strip():
         t = " ".join(lam.split())[:160]
     elif c.get("detalle", True) and d.get("transcript_path"):
         try:

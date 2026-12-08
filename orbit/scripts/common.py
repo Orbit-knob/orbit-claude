@@ -321,6 +321,90 @@ def _img_thumb(b64, mt=None):
     except Exception:
         return None
 
+DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+
+def limit_text(at, kind=""):
+    """'Límite alcanzado · se renueva a las 23:20' (hora de España) a partir de cuando se renueva (segundos Unix)."""
+    import datetime
+    try:
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo("Europe/Madrid")
+    except Exception:
+        tz = None
+    d = datetime.datetime.fromtimestamp(float(at), tz)
+    now = datetime.datetime.now(tz)
+    head = "Límite semanal alcanzado" if kind in ("seven_day", "weekly") or "seven_day" in str(kind) else "Límite alcanzado"
+    hm = "%d:%02d" % (d.hour, d.minute)
+    art = "a la" if d.hour == 1 else "a las"
+    days = (d.date() - now.date()).days
+    if days <= 0:
+        when = "%s %s" % (art, hm)
+    elif days == 1:
+        when = "mañana %s %s" % (art, hm)
+    elif days < 7:
+        when = "el %s %s %s" % (DIAS[d.weekday()], art, hm)
+    else:
+        when = "el %d/%d %s %s" % (d.day, d.month, art, hm)
+    return "%s · se renueva %s" % (head, when)
+
+def limit_once(text):
+    """True la primera vez que se va a avisar de este limite (el hook y el vigilante comparten la marca)."""
+    d = os.path.join(CACHE, "limit")
+    try:
+        os.makedirs(d, exist_ok=True)
+        for fn in os.listdir(d):
+            fp = os.path.join(d, fn)
+            if time.time() - os.path.getmtime(fp) > 86400:
+                os.remove(fp)
+        mark = os.path.join(d, hashlib.sha1(str(text).encode()).hexdigest()[:16])
+        if os.path.exists(mark):
+            return False
+        open(mark, "w").close()
+    except Exception:
+        pass
+    return True
+
+def limit_of(objs):
+    """Si la sesion se ha quedado parada por el limite de uso (lo ultimo es ese error y aun no se ha renovado):
+    {'at': segundos Unix en que se renueva, 'k': 'five_hour'|'seven_day', 't': texto}. Si no, None."""
+    for o in reversed(objs or []):
+        if not isinstance(o, dict) or o.get("type") not in ("user", "assistant") or o.get("isMeta") or o.get("isSidechain"):
+            continue
+        if o.get("type") == "assistant" and o.get("isApiErrorMessage") and o.get("error") == "rate_limit":
+            q = o.get("quotaLimits") or (o.get("apiErrorParams") or {}).get("rate_limit_info") or {}
+            try:
+                at = float(q.get("resetsAt") or 0)
+            except Exception:
+                at = 0
+            if at > time.time():
+                k = str(q.get("rateLimitType") or "")
+                return {"at": int(at), "k": k, "t": limit_text(at, k)}
+        return None
+    return None
+
+def limit_from_text(txt):
+    """Lo mismo cuando solo se tiene la frase ("You've hit your 5-hour limit · resets 10:20pm (UTC)"): texto en espanol o None."""
+    import datetime
+    m = re.search(r"hit your ([\w -]+?) limit\b.*?resets\s+(?:([A-Z][a-z]{2})\s+(\d{1,2}),\s*)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(UTC\)", str(txt or ""))
+    if not m:
+        return None
+    kind = "seven_day" if "week" in m.group(1) else "five_hour"
+    h = int(m.group(4)) % 12 + (12 if m.group(6) == "pm" else 0)
+    mi = int(m.group(5) or 0)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    d = now.replace(hour=h, minute=mi, second=0, microsecond=0)
+    if m.group(2):
+        MES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        try:
+            d = d.replace(month=MES.index(m.group(2)) + 1, day=int(m.group(3)))
+            if d < now - datetime.timedelta(days=2):
+                d = d.replace(year=d.year + 1)
+        except Exception:
+            return None
+    elif d < now:
+        d += datetime.timedelta(days=1)
+    return limit_text(d.timestamp(), kind)
+
 def chat_items(objs, maxn=80):
     """Lo ultimo de la conversacion, en orden: [{k:'u'|'a'|'x', t} | {k:'i', img|file, me, v, n}]"""
     out = []
@@ -360,6 +444,17 @@ def chat_items(objs, maxn=80):
                 elif x.get("type") == "image":
                     flush()
                     out.append({"k": "i", "img": x.get("source") or {}, "me": True})
+        elif o.get("isApiErrorMessage"):  # un error del servicio (p. ej. el limite de uso): dicho en claro
+            flush()
+            tx = " ".join(str(x.get("text") or "") for x in (c if isinstance(c, list) else []) if isinstance(x, dict))
+            lim = None
+            if o.get("error") == "rate_limit":
+                q = o.get("quotaLimits") or {}
+                try:
+                    lim = limit_text(float(q["resetsAt"]), str(q.get("rateLimitType") or "")) if q.get("resetsAt") else limit_from_text(tx)
+                except Exception:
+                    lim = limit_from_text(tx)
+            out.append({"k": "x", "t": lim or "Se paró por un error del servicio"})
         else:
             for x in c if isinstance(c, list) else []:
                 if not isinstance(x, dict):
