@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cuando Claude te pregunta algo con opciones (AskUserQuestion), sale en ORBIT y eliges tocando.
-Espera tu respuesta un rato (ORBIT_ASK_WAIT, 90 s de serie). Si no contestas ahi (o tocas "En el
-ordenador"), la pregunta sale en el terminal como siempre."""
+Espera unos segundos (ORBIT_ASK_WAIT, 8 s de serie): si en ese rato tocas la pregunta en ORBIT, espera a
+que elijas; si no, sale en el terminal como siempre (y en ORBIT se quita)."""
 import json, os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import call, folder_key, conf, read_tail, title_of, name_for
@@ -27,13 +27,13 @@ if not r or not r.get("rid") or not r.get("delivered"):
     sys.exit(0)  # ORBIT no esta: como siempre
 rid = r["rid"]
 try:
-    wait = max(10, min(600, int(os.environ.get("ORBIT_ASK_WAIT", "90"))))
+    wait = max(3, min(600, int(os.environ.get("ORBIT_ASK_WAIT", "8"))))
 except ValueError:
-    wait = 90
+    wait = 8
 end = time.time() + wait
-ans = None
+ans, held = None, False
 while time.time() < end:
-    a = call("/v1/askwait?rid=" + rid, timeout=30)
+    a = call("/v1/askwait?rid=" + rid + ("&h=1" if held else ""), timeout=max(5, min(30, end - time.time() + 3)))
     if a is None:
         time.sleep(2)
         continue
@@ -42,6 +42,9 @@ while time.time() < end:
     if a.get("ans"):
         ans = a["ans"]
         break
+    if a.get("hold") and not held:  # la estas mirando en ORBIT: espera a que elijas
+        held = True
+        end = time.time() + 600
 if not ans:
     call("/v1/ask", {"done": rid})
 if not ans or ans.get("pc") or not ans.get("a"):

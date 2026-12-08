@@ -123,7 +123,7 @@ for line in sys.stdin:
         if ON:
             caps["experimental"] = {"claude/channel": {}, "claude/channel/permission": {}}
         out({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": (m.get("params") or {}).get("protocolVersion", "2025-06-18"),
-             "capabilities": caps, "serverInfo": {"name": "orbit", "version": "1.5.0"}, "instructions": INSTR if ON else ""}})
+             "capabilities": caps, "serverInfo": {"name": "orbit", "version": "1.6.0"}, "instructions": INSTR if ON else ""}})
         if ON:
             threading.Thread(target=listen, daemon=True).start()
     elif meth == "notifications/claude/channel/permission_request":
@@ -133,7 +133,7 @@ for line in sys.stdin:
         except Exception:
             pass
     elif meth == "tools/list":
-        out({"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}})
+        out({"jsonrpc": "2.0", "id": mid, "result": {"tools": []}})
     elif meth == "tools/call":
         threading.Thread(target=tool_call, args=(mid, m.get("params") or {}), daemon=True).start()
     elif meth == "ping":

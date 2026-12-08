@@ -103,3 +103,135 @@ def mark_hooked(sid):  # esta sesion ya la cuentan los hooks: el vigilante no la
         open(os.path.join(CACHE, "hooked", re.sub(r"[^0-9a-zA-Z-]", "", sid)[:60]), "w").close()
     except Exception:
         pass
+
+# ---- la conversacion para verla en ORBIT como en /rc: tus mensajes, lo que dice Claude, lo que hace y las fotos ----
+def _img_thumb(b64, mt):
+    """Miniatura RGB565 (max 240 px) para la pantalla de ORBIT: (bytes, w, h) o None. Necesita ffmpeg."""
+    import base64, shutil, subprocess, tempfile
+    ff = shutil.which("ffmpeg")
+    if not ff:
+        return None
+    try:
+        raw = base64.b64decode(b64)
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "i")
+            open(src, "wb").write(raw)
+            pr = subprocess.run([ff, "-v", "error", "-i", src, "-vf", "scale=240:240:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                                 "-frames:v", "1", "-f", "image2", "-c:v", "png", os.path.join(d, "o.png")], capture_output=True, timeout=30)
+            if pr.returncode:
+                return None
+            info = subprocess.run([ff, "-v", "error", "-i", os.path.join(d, "o.png"), "-f", "rawvideo", "-pix_fmt", "rgb565le", "-"], capture_output=True, timeout=30)
+            # tamano: lo leemos de la cabecera del png
+            png = open(os.path.join(d, "o.png"), "rb").read()
+            w, h = int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")
+            if info.returncode or len(info.stdout) != w * h * 2:
+                return None
+            return info.stdout, w, h
+    except Exception:
+        return None
+
+def chat_items(lines, maxn=40):
+    """Lo ultimo de la conversacion, en orden: [{k:'u'|'a'|'x'|'i', t, ...}]"""
+    out = []
+    tools = []
+
+    def flush():
+        if tools:
+            t = tools[0] if len(tools) == 1 else "%s y %d más" % (tools[-1], len(tools) - 1)
+            out.append({"k": "x", "t": short(t, 90)})
+            tools.clear()
+
+    for ln in lines:
+        try:
+            o = json.loads(ln)
+        except Exception:
+            continue
+        ty = o.get("type")
+        if ty not in ("user", "assistant") or o.get("isMeta") or o.get("isSidechain"):
+            continue
+        c = (o.get("message") or {}).get("content")
+        if ty == "user":
+            if isinstance(c, str):
+                if c.startswith("<") or not c.strip():
+                    continue
+                flush()
+                out.append({"k": "u", "t": clean(c, 600)})
+                continue
+            for x in c or []:
+                if not isinstance(x, dict):
+                    continue
+                if x.get("type") == "text" and x.get("text", "").strip() and not x["text"].startswith("<"):
+                    flush()
+                    out.append({"k": "u", "t": clean(x["text"], 600)})
+                elif x.get("type") == "image":
+                    flush()
+                    out.append({"k": "i", "img": x.get("source") or {}, "me": True})
+                elif x.get("type") == "tool_result" and isinstance(x.get("content"), list):
+                    for y in x["content"]:
+                        if isinstance(y, dict) and y.get("type") == "image":
+                            flush()
+                            out.append({"k": "i", "img": y.get("source") or {}})
+        else:
+            for x in c if isinstance(c, list) else []:
+                if x.get("type") == "text" and x.get("text", "").strip():
+                    flush()
+                    out.append({"k": "a", "t": clean(x["text"], 1500)})
+                elif x.get("type") == "tool_use":
+                    tools.append(tool_text(x.get("name", ""), x.get("input")))
+    flush()
+    return out[-maxn:]
+
+def send_chat(sid, lines):
+    """Manda la conversacion a ORBIT si ha cambiado (las fotos, una vez cada una)."""
+    items = chat_items(lines)
+    if not items:
+        return
+    d = os.path.join(CACHE, "chat")
+    os.makedirs(d, exist_ok=True)
+    for it in items:
+        if it["k"] != "i":
+            continue
+        src = it.pop("img")
+        data = src.get("data") or ""
+        h = hashlib.sha1(data.encode()).hexdigest()[:16]
+        it["h"] = h
+        mark = os.path.join(d, "img-" + h)
+        if os.path.exists(mark):
+            try:
+                it["w"], it["hh"] = json.load(open(mark))
+            except Exception:
+                pass
+            continue
+        th = _img_thumb(data, src.get("media_type")) if data else None
+        if not th:
+            it["k"], it["t"] = "x", "Imagen (no se puede ver aquí)"
+            continue
+        raw, w, hh = th
+        if call_raw("/v1/chatimg?h=%s&w=%d&hh=%d" % (h, w, hh), raw) is not None:
+            json.dump([w, hh], open(mark, "w"))
+            it["w"], it["hh"] = w, hh
+        else:
+            it["k"], it["t"] = "x", "Imagen"
+    body = {"sid": sid, "items": items}
+    while len(json.dumps(body, ensure_ascii=False).encode()) > 28000 and len(items) > 4:
+        items.pop(0)
+    sig = hashlib.sha1(json.dumps(items, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+    sf = os.path.join(d, re.sub(r"[^0-9a-zA-Z-]", "", sid)[:60])
+    try:
+        if open(sf).read() == sig:
+            return
+    except Exception:
+        pass
+    if call("/v1/chat", body, timeout=8) is not None:
+        open(sf, "w").write(sig)
+
+def call_raw(path, data, timeout=20):
+    tok, relay = conf()
+    if not tok:
+        return None
+    r = urllib.request.Request(relay + path, data=data, method="POST",
+                               headers={"Authorization": "Bearer " + tok, "Content-Type": "application/octet-stream", "User-Agent": "orbit-claude-plugin/1"})
+    try:
+        return json.loads(urllib.request.urlopen(r, timeout=timeout).read() or b"{}")
+    except Exception:
+        return None

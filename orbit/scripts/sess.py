@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Cuenta a ORBIT que hace esta sesion de Claude Code (lo llaman los hooks, en segundo plano).
 Manda: nombre, estado, una frase corta y, al terminar, la respuesta (para leerla o escucharla en ORBIT)."""
-import json, os, subprocess, sys
+import json, os, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import call, folder_key, short, clean, tool_text, read_tail, title_of, name_for, last_reply, mark_hooked, conf
+from common import send_chat, CACHE, call, folder_key, short, clean, tool_text, read_tail, title_of, name_for, last_reply, mark_hooked, conf
 
 try:
     ev = json.load(sys.stdin)
@@ -55,3 +55,12 @@ else:  # sin leer el archivo (va rapido): el nombre que ya tenia
 if f:
     body["f"] = f
 call("/v1/sess", body, timeout=4)
+# la conversacion (como en /rc); mientras trabaja, como mucho cada 6 s
+try:
+    st = os.path.join(CACHE, "chat", "t-" + "".join(ch for ch in sid if ch.isalnum() or ch == "-")[:60])
+    if name != "PreToolUse" or not os.path.exists(st) or time.time() - os.path.getmtime(st) > 6:
+        os.makedirs(os.path.dirname(st), exist_ok=True)
+        open(st, "w").close()
+        send_chat(sid, lines or read_tail(ev.get("transcript_path")))
+except Exception:
+    pass

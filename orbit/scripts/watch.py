@@ -5,7 +5,7 @@ abrieron antes de instalar el plugin) y le cuenta a ORBIT en que estan. Solo lee
 Uno por usuario (con cerrojo)."""
 import fcntl, glob, json, os, re, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import CACHE, call, conf, folder_key, short, clean, tool_text, read_tail, title_of, name_for, last_reply
+from common import send_chat, CACHE, call, conf, folder_key, short, clean, tool_text, read_tail, title_of, name_for, last_reply
 
 PROJ = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects")
 os.makedirs(CACHE, exist_ok=True)
@@ -162,6 +162,7 @@ while True:
             body["f"] = f
         if call("/v1/sess", body) is not None:
             sent[sid] = (key, time.time())
+            send_chat(sid, read_tail(path))
     for sid in [k for k in sent if k not in live]:  # se cerro
         call("/v1/sess", {"sid": sid, "s": "end", "c": ""})
         del sent[sid]
