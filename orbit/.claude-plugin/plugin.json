@@ -2,5 +2,8 @@
   "name": "orbit",
   "version": "1.2.0",
   "description": "Conecta Claude Code con tu ORBIT: te avisa en la rueda cuando Claude termina o necesita tu permiso. Empareja con /orbit:pair <codigo>.",
-  "author": { "name": "ORBIT" }
+  "author": {
+    "name": "ORBIT"
+  },
+  "license": "SEE LICENSE IN LICENSE"
 }

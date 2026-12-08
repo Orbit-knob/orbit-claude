@@ -50,3 +50,6 @@ El nombre de la carpeta del proyecto, el tipo de aviso ("Necesita tu permiso"…
 ---
 
 **English:** ORBIT plugin for Claude Code — your ORBIT buzzes when Claude finishes or needs permission. Install with `/plugin marketplace add orbit-knob/orbit-claude` and `/plugin install orbit@orbit`, then pair with `/orbit:pair <code>` (code shown on ORBIT under Settings → Connect Claude Code).
+
+---
+© 2026 ORBIT. Todos los derechos reservados — ver [LICENSE](LICENSE). El firmware de ORBIT no es público.
