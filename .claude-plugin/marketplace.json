@@ -1,0 +1,7 @@
+{
+  "name": "orbit",
+  "owner": { "name": "ORBIT" },
+  "plugins": [
+    { "name": "orbit", "source": "./orbit", "description": "Avisos de Claude Code en tu ORBIT: cuando termina o necesita tu permiso." }
+  ]
+}

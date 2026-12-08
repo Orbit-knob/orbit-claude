@@ -1,0 +1,6 @@
+{
+  "hooks": {
+    "Stop": [ { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/aviso.sh\"", "timeout": 5 } ] } ],
+    "Notification": [ { "hooks": [ { "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/aviso.sh\"", "timeout": 5 } ] } ]
+  }
+}

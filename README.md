@@ -1,0 +1,36 @@
+# ORBIT para Claude Code
+
+Tu ORBIT vibra y te avisa cuando **Claude Code termina** o **necesita tu permiso**, esté Claude en tu ordenador o en un servidor.
+
+## Instalar (una vez por ordenador)
+
+Dentro de Claude Code:
+
+```
+/plugin marketplace add OWNER/orbit-claude
+/plugin install orbit@orbit
+```
+
+Después, en ORBIT: **Ajustes → Conectar Claude Code**. Sale un código de 6 cifras; en Claude Code escribe:
+
+```
+/orbit:pair 123456
+```
+
+Para probar: `/orbit:pair test` (ORBIT vibra). Para desconectar este ordenador: `/orbit:pair off`.
+
+### Sin Claude Code abierto
+
+En un terminal (Mac, Linux o WSL en Windows):
+
+```
+curl -fsSL https://orbit-relay.orbitrelay.workers.dev/i | sh -s 123456
+```
+
+## Qué envía
+
+El nombre de la carpeta del proyecto, el tipo de aviso ("Necesita tu permiso"…) y, al terminar, las primeras palabras (hasta 160 letras) de la última respuesta de Claude, para que sepas qué ha hecho sin ir al ordenador. Va por el puente de ORBIT hasta tu ORBIT y no se guarda (solo si ORBIT está apagada, los 10 últimos avisos hasta que se conecte). Para no mandar ese texto, pon `"detalle": false` en `~/.config/orbit/claude.json`, donde también está la clave de emparejado.
+
+---
+
+**English:** ORBIT plugin for Claude Code — your ORBIT buzzes when Claude finishes or needs permission. Install with `/plugin marketplace add OWNER/orbit-claude` and `/plugin install orbit@orbit`, then pair with `/orbit:pair <code>` (code shown on ORBIT under Settings → Connect Claude Code).
