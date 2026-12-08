@@ -36,7 +36,11 @@ except Exception: print("")')
     echo "usa el código: en ORBIT, Ajustes > Conectar Claude Code, y luego /orbit:pair <código>."
     exit 1
   fi
-  echo "Mira tu ORBIT: pregunta «¿Conectar Claude Code? $NAME». Toca Sí."
+  MATCH=$(printf '%s' "$R" | python3 -c 'import json,sys
+try: print(json.load(sys.stdin).get("match",""))
+except Exception: print("")')
+  echo "Mira tu ORBIT: pregunta «¿Conectar Claude Code? $NAME»."
+  [ -n "$MATCH" ] && echo "Si en ORBIT sale el número $MATCH, toca Sí." || echo "Toca Sí."
   TOKEN=""; i=0
   while [ $i -lt 50 ]; do
     sleep 2; i=$((i+1))

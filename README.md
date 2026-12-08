@@ -19,6 +19,18 @@ Después, en Claude Code:
 
 Tu ORBIT vibra y pregunta **«¿Conectar Claude Code?»**: toca **Sí**. Listo. (Tiene que estar en la misma red que el ordenador.)
 
+## Claude normal (claude.ai, app de escritorio y móvil)
+
+En claude.ai: **Ajustes → Conectores → Añadir conector personalizado**, y pega:
+
+```
+https://orbit-relay.orbitrelay.workers.dev/mcp
+```
+
+Pulsa **Conectar**: tu ORBIT pregunta «¿Conectar Claude?» (o pones el código de ORBIT si estás fuera). Luego puedes decirle a Claude «avísame en ORBIT…» o «recuérdame en 20 minutos…». Solo puede mandar avisos y recordatorios a tu ORBIT; nada más.
+
+## Otra red
+
 ¿Claude Code está en un servidor o en otra red? En ORBIT, **Ajustes → Conectar Claude Code** te da un código: `/orbit:pair 123456`.
 
 Para probar: `/orbit:pair test` (ORBIT vibra). Para desconectar este ordenador: `/orbit:pair off`.
