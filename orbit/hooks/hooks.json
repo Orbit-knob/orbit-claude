@@ -100,6 +100,19 @@
           }
         ]
       }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/ask.py\"",
+            "timeout": 6,
+            "async": true
+          }
+        ]
+      }
     ]
   }
 }
