@@ -41,7 +41,8 @@ if name == "SessionStart":
 elif name == "UserPromptSubmit":
     s, t = "pensando", short(ev.get("prompt"))
 elif name == "PreToolUse":
-    s, t = "trabajando", tool_text(ev.get("tool_name", ""), ev.get("tool_input"))
+    # lo que hace un ayudante (subagente) no se detalla: una sola linea
+    s, t = "trabajando", ("Un ayudante está trabajando" if ev.get("agent_id") else tool_text(ev.get("tool_name", ""), ev.get("tool_input")))
 elif name == "Notification":
     m = str(ev.get("message", ""))
     nt = ev.get("notification_type", "")
@@ -53,8 +54,13 @@ elif name == "Notification":
     else:
         t = short_prose(m)
 elif name == "Stop":
-    r = ev.get("last_assistant_message") or last_reply(objs)
+    lam = ev.get("last_assistant_message")
+    r = lam or last_reply(objs)
     s, t, f = "listo", short_prose(r), prose(r, 3000)
+    # la respuesta nueva puede no estar aun en el archivo: se anade para que la conversacion de ORBIT la tenga ya
+    if isinstance(lam, str) and lam.strip() and objs is not None and (last_reply(objs) or "").strip()[:80] != lam.strip()[:80]:
+        objs = list(objs) + [{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": lam}]}}]
+    due = True
 elif name == "SessionEnd":
     s = "end"
 if not s:

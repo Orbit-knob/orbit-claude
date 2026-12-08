@@ -19,7 +19,11 @@ proj = os.path.basename(d.get("cwd") or "") or "Claude"
 if ev == "Stop":
     k, t = "stop", "Ha terminado"
     # lo ultimo que ha dicho Claude, resumido (si se quiere: "detalle": false lo quita)
-    if c.get("detalle", True) and d.get("transcript_path"):
+    # (lo da el propio aviso: el archivo de la conversacion aun no tiene la respuesta nueva y saldria la anterior)
+    lam = d.get("last_assistant_message")
+    if c.get("detalle", True) and isinstance(lam, str) and lam.strip():
+        t = " ".join(lam.split())[:160]
+    elif c.get("detalle", True) and d.get("transcript_path"):
         try:
             with open(d["transcript_path"], "rb") as f:
                 f.seek(0, 2); n = f.tell(); f.seek(max(0, n - 200000))
