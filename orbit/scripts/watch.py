@@ -51,8 +51,31 @@ def procs():
             pass
     return out
 
+SESS = os.path.join(os.path.dirname(PROJ), "sessions")
+
+def sessions_exact():
+    """Claude Code deja ~/.claude/sessions/<pid>.json con el id de la sesion: lo fiable (no se repiten)."""
+    res = {}
+    for fp in glob.glob(os.path.join(SESS, "*.json")):
+        try:
+            o = json.load(open(fp))
+            pid, sid = int(o.get("pid")), str(o.get("sessionId") or "")
+            if o.get("kind", "interactive") != "interactive" or not UUID.match(sid):
+                continue
+            st = open(f"/proc/{pid}/stat").read()
+            if o.get("procStart") is not None and str(o["procStart"]) != st.rsplit(")", 1)[1].split()[19]:
+                continue  # ese pid ya es de otro proceso
+            f = glob.glob(os.path.join(PROJ, "*", sid + ".jsonl"))
+            if f:
+                res[sid] = (o.get("cwd") or os.readlink(f"/proc/{pid}/cwd"), f[0])
+        except Exception:
+            pass
+    return res
+
 def sessions():
     """{sid: (cwd, ruta)} de las sesiones vivas."""
+    if os.path.isdir(SESS) and os.path.isdir("/proc"):
+        return sessions_exact()
     by = {}
     for pid, cwd, args in procs():
         by.setdefault(cwd, []).append(args)
