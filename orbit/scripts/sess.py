@@ -54,7 +54,7 @@ elif name == "SessionEnd":
     s = "end"
 if not s:
     sys.exit(0)
-body = json.dumps({"sid": ev.get("session_id", c), "n": os.path.basename(cwd.rstrip("/\\")) or "Claude Code", "s": s, "t": t, "c": c}).encode()
+body = json.dumps({"sid": ev.get("session_id", c), "n": ((os.path.basename(cwd.rstrip("/\\")) or "Claude Code") + " · " + (os.environ.get("ORBIT_HOST") or __import__("socket").gethostname().split(".")[0]))[:30], "s": s, "t": t, "c": c}).encode()
 try:
     r = urllib.request.Request(relay + "/v1/sess", data=body, method="POST",
                                headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json", "User-Agent": "orbit-claude-plugin/1"})
