@@ -11,11 +11,15 @@ Dentro de Claude Code:
 /plugin install orbit@orbit
 ```
 
-Después, en ORBIT: **Ajustes → Conectar Claude Code**. Sale un código de 6 cifras; en Claude Code escribe:
+Después, en Claude Code:
 
 ```
-/orbit:pair 123456
+/orbit:pair
 ```
+
+Tu ORBIT vibra y pregunta **«¿Conectar Claude Code?»**: toca **Sí**. Listo. (Tiene que estar en la misma red que el ordenador.)
+
+¿Claude Code está en un servidor o en otra red? En ORBIT, **Ajustes → Conectar Claude Code** te da un código: `/orbit:pair 123456`.
 
 Para probar: `/orbit:pair test` (ORBIT vibra). Para desconectar este ordenador: `/orbit:pair off`.
 
