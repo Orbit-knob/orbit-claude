@@ -1,4 +1,5 @@
 """Lo comun de los scripts de ORBIT: ajustes, envio al puente y lectura de las conversaciones."""
+import time
 import hashlib, json, os, re, socket, urllib.request
 
 CONF = os.environ.get("ORBIT_CONF") or os.path.expanduser("~/.config/orbit/claude.json")
@@ -546,7 +547,8 @@ def send_chat(sid, objs):
     sig = hashlib.sha1(json.dumps(items, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     sf = os.path.join(d, re.sub(r"[^0-9a-zA-Z-]", "", sid)[:60])
     try:
-        if open(sf).read() == sig:
+        # igual que la ultima vez: no se manda (pero cada 10 min si, por si el puente la ha perdido)
+        if open(sf).read() == sig and time.time() - os.path.getmtime(sf) < 600:
             return
     except Exception:
         pass
