@@ -40,24 +40,141 @@ def clean(t, n=3000):  # texto largo legible (con saltos de linea)
     t = re.sub(r"\n{3,}", "\n\n", t).strip()
     return t if len(t) <= n else t[: n - 1] + "…"
 
-def tool_text(tn, ti):
-    ti = ti if isinstance(ti, dict) else {}
-    f = os.path.basename(str(ti.get("file_path") or ti.get("path") or ti.get("notebook_path") or ""))
+# ---- nada de comandos, rutas ni codigo en la pantalla de ORBIT: frases que se entienden ----
+_PATH = re.compile(r"(?<![\w:])(?:~|\.{1,2})?/(?:[\w.@+-]+/)+([\w.@+-]*)")
+_CODEY = re.compile(r"[|&;$<>{}\\=`]|\s--?\w|^\s*(cd|ls|cat|git|sudo|python3?|bash|sh|curl|grep|sed|awk|ssh|rm|cp|mv|docker|npm|pip|make|echo|export|timeout)\s")
+
+def is_human(t):
+    """Una frase normal (no un comando ni una ruta)."""
+    t = str(t or "").strip()
+    return bool(t) and len(t) <= 140 and not _CODEY.search(t) and not _PATH.search(t) and " " in t
+
+def no_paths(t):
+    """Las rutas se quedan en el nombre del archivo."""
+    return _PATH.sub(lambda m: m.group(1) or "una carpeta", str(t or ""))
+
+def _inline(m):
+    x = m.group(1).strip()
+    if _PATH.fullmatch(x) or (("/" in x) and " " not in x):
+        return os.path.basename(x.rstrip("/")) or "una carpeta"
+    if len(x) <= 40 and not _CODEY.search(x):
+        return x
+    return "(código)"
+
+def prose(t, n=1500):
+    """Lo que escribe Claude, para leerlo en ORBIT: sin bloques de codigo, sin rutas, sin marcas; las tablas, en lineas."""
+    t = str(t or "")
+    t = re.sub(r"```.*?(```|\Z)", "\n(código)\n", t, flags=re.S)
+    t = re.sub(r"`([^`\n]*)`", _inline, t)
+    out = []
+    for ln in t.split("\n"):
+        s = ln.strip()
+        if s.startswith("|"):
+            cells = [c.strip() for c in s.strip("|").split("|")]
+            if all(re.fullmatch(r":?-{2,}:?", c or "--") for c in cells):
+                continue
+            ln = " · ".join(c for c in cells if c)
+        ln = re.sub(r"^(\s*)[-*] ", "\\1• ", ln)
+        ln = re.sub(r"^#{1,6} ", "", ln)
+        out.append(ln.rstrip())
+    t = "\n".join(out).replace("**", "").replace("__", "")
+    t = re.sub(r"\[([^\]]+)\]\((?:https?://)?[^)]*\)", r"\1", t)
+    t = re.sub(r"https?://(?:www\.)?([\w.-]+)\S*", r"\1", t)
+    t = no_paths(t)
+    t = re.sub(r"[ \t]{2,}", " ", t)
+    t = re.sub(r"\n{3,}", "\n\n", t).strip()
+    t = re.sub(r"(\n?\(código\)\n?){2,}", "\n(código)\n", t).strip()
+    return t if len(t) <= n else t[: n - 1].rstrip() + "…"
+
+def short_prose(t, n=160):
+    t = " ".join(prose(t, 4000).split())
+    return t if len(t) <= n else t[: n - 1] + "…"
+
+def _fname(ti):
+    return os.path.basename(str(ti.get("file_path") or ti.get("path") or ti.get("notebook_path") or "").rstrip("/"))
+
+def tool_kind(tn):
     if tn in ("Edit", "MultiEdit", "Write", "NotebookEdit"):
-        return "Editando " + (f or "un archivo")
-    if tn == "Read":
-        return "Leyendo " + (f or "un archivo")
-    if tn == "Bash":  # la descripcion que pone Claude se lee mejor que el comando
-        return short(ti.get("description"), 120) if ti.get("description") else "Ejecutando un comando"
-    if tn in ("Grep", "Glob"):
-        return "Buscando " + short(ti.get("pattern"), 60)
+        return "edit"
+    if tn in ("Read", "NotebookRead"):
+        return "read"
+    if tn in ("Bash", "bash", "BashOutput", "KillShell", "KillBash", "Monitor", "TaskStop"):
+        return "cmd"
+    if tn in ("Grep", "Glob", "LS", "ToolSearch"):
+        return "find"
     if tn in ("WebFetch", "WebSearch"):
-        return "Mirando en internet"
-    if tn in ("Task", "Agent"):
-        return "Con un ayudante: " + short(ti.get("description"), 80)
+        return "web"
+    if tn in ("Task", "Agent", "SendMessage", "ListAgents"):
+        return "agent"
     if tn == "AskUserQuestion":
+        return "ask"
+    if tn == "SendUserFile":
+        return "file"
+    if tn in ("TodoWrite", "TaskCreate", "TaskUpdate", "TaskList"):
+        return "plan"
+    return "other"
+
+def tool_text(tn, ti):
+    """Lo que esta haciendo ahora (una frase; nunca el comando ni la ruta)."""
+    ti = ti if isinstance(ti, dict) else {}
+    k = tool_kind(tn)
+    f = _fname(ti)
+    if k == "edit":
+        return "Editando " + (f or "un archivo")
+    if k == "read":
+        return "Leyendo " + (f or "un archivo")
+    if k == "cmd":  # la descripcion que pone Claude se lee mejor que el comando (si es una frase)
+        d = " ".join(str(ti.get("description") or "").split())
+        return d[:120] if tn in ("Bash", "bash") and is_human(d) else "Ejecutando un comando"
+    if k == "find":
+        return "Buscando en los archivos"
+    if k == "web":
+        return "Mirando en internet"
+    if k == "agent":
+        d = " ".join(str(ti.get("description") or ti.get("summary") or "").split())
+        return ("Con un ayudante: " + d[:80]) if is_human(d) else "Trabajando con un ayudante"
+    if k == "ask":
         return "Te hace una pregunta"
-    return "Usando " + tn
+    if k == "file":
+        return "Te envía un archivo"
+    if k == "plan":
+        return "Organizando las tareas"
+    return "Usando una herramienta"
+
+def _n(n, uno, varios):
+    return uno if n == 1 else varios % n
+
+def tools_line(tools):
+    """Varias herramientas seguidas en una linea, como en /rc: 'Ejecutó 3 comandos, leyó un archivo'."""
+    c, edited = {}, []
+    for tn, ti in tools:
+        k = tool_kind(tn)
+        c[k] = c.get(k, 0) + 1
+        if k == "edit":
+            f = _fname(ti if isinstance(ti, dict) else {})
+            if f and f not in edited:
+                edited.append(f)
+    parts = []
+    if c.get("cmd"):
+        parts.append(_n(c["cmd"], "ejecutó un comando", "ejecutó %d comandos"))
+    if c.get("read"):
+        parts.append(_n(c["read"], "leyó un archivo", "leyó %d archivos"))
+    if c.get("edit"):
+        parts.append("editó " + edited[0] if len(edited) == 1 else _n(max(len(edited), 1), "editó un archivo", "editó %d archivos"))
+    if c.get("find"):
+        parts.append("buscó en los archivos")
+    if c.get("web"):
+        parts.append("miró en internet")
+    if c.get("agent"):
+        parts.append(_n(c["agent"], "usó un ayudante", "usó %d ayudantes"))
+    if c.get("plan"):
+        parts.append("organizó las tareas")
+    if c.get("ask"):
+        parts.append("te hizo una pregunta")
+    if c.get("other"):
+        parts.append(_n(c["other"], "usó una herramienta", "usó %d herramientas"))
+    t = ", ".join(parts[:4])
+    return t[:1].upper() + t[1:]
 
 def read_tail(path, size=400000):
     try:
@@ -68,28 +185,85 @@ def read_tail(path, size=400000):
     except Exception:
         return []
 
+def read_events(path, texts=48, max_bytes=64 << 20):
+    """Lee la conversacion desde el final, a trozos, hasta tener bastantes mensajes (los archivos pesan cientos
+    de megas y casi todo son registros internos e imagenes). -> (objetos user/assistant en orden, titulo)"""
+    objs, title, ctitle, got = [], "", "", 0
+    try:
+        f = open(path, "rb")
+    except Exception:
+        return [], ""
+    with f:
+        f.seek(0, 2)
+        pos = f.tell()
+        rest = b""
+        read = 0
+        while pos > 0 and got < texts and read < max_bytes:
+            n = min(1 << 20, pos)
+            pos -= n
+            f.seek(pos)
+            buf = f.read(n) + rest
+            read += n
+            parts = buf.split(b"\n")
+            rest = parts[0] if pos > 0 else b""
+            for ln in reversed(parts[1:] if pos > 0 else parts):
+                if len(ln) < 20:
+                    continue
+                if ln.startswith(b'{"type":"'):
+                    if not ctitle and ln.startswith(b'{"type":"custom-title"'):
+                        try:
+                            ctitle = json.loads(ln).get("customTitle") or ""
+                        except Exception:
+                            pass
+                    elif not title and (ln.startswith(b'{"type":"ai-title"') or ln.startswith(b'{"type":"summary"')):
+                        try:
+                            o = json.loads(ln)
+                            title = o.get("aiTitle") or o.get("summary") or ""
+                        except Exception:
+                            pass
+                    if not (ln.startswith(b'{"type":"user"') or ln.startswith(b'{"type":"assistant"')):
+                        continue
+                elif b'"type":"user"' not in ln and b'"type":"assistant"' not in ln:
+                    continue
+                try:
+                    o = json.loads(ln)
+                except Exception:
+                    continue
+                if o.get("type") not in ("user", "assistant") or o.get("isSidechain") or o.get("isMeta") or o.get("isCompactSummary"):
+                    continue
+                objs.append(o)
+                c = (o.get("message") or {}).get("content")
+                if isinstance(c, str):
+                    got += not c.startswith("<")
+                elif isinstance(c, list) and any(isinstance(x, dict) and x.get("type") == "text" for x in c):
+                    got += 1
+    objs.reverse()
+    return objs, (ctitle or title)
+
 def title_of(lines):  # el titulo que Claude Code pone a la conversacion
-    for ln in reversed(lines):
-        if '"ai-title"' in ln or '"summary"' in ln:
-            try:
-                o = json.loads(ln)
-                t = o.get("aiTitle") or (o.get("summary") if o.get("type") == "summary" else None)
-                if t:
-                    return t
-            except Exception:
-                pass
+    for key in ('"custom-title"', '"ai-title"', '"summary"'):
+        for ln in reversed(lines):
+            if key in ln[:40]:
+                try:
+                    o = json.loads(ln)
+                    t = o.get("customTitle") or o.get("aiTitle") or (o.get("summary") if o.get("type") == "summary" else None)
+                    if t:
+                        return t
+                except Exception:
+                    pass
     return ""
 
 def name_for(cwd, title=""):
     base = title or os.path.basename(str(cwd).rstrip("/\\")) or "Claude Code"
     return short(base, 47 - len(HOST) - 3).rstrip("…") + " · " + HOST
 
-def last_reply(lines):  # lo ultimo que dijo Claude
-    for ln in reversed(lines):
-        try:
-            o = json.loads(ln)
-        except Exception:
-            continue
+def last_reply(objs):  # lo ultimo que dijo Claude (objs: de read_events, o lineas sin leer)
+    for o in reversed(objs):
+        if isinstance(o, str):
+            try:
+                o = json.loads(o)
+            except Exception:
+                continue
         m = o.get("message") or {}
         if o.get("type") == "assistant" and isinstance(m.get("content"), list):
             tx = "\n".join(x.get("text", "") for x in m["content"] if x.get("type") == "text").strip()
@@ -104,116 +278,270 @@ def mark_hooked(sid):  # esta sesion ya la cuentan los hooks: el vigilante no la
     except Exception:
         pass
 
-# ---- la conversacion para verla en ORBIT como en /rc: tus mensajes, lo que dice Claude, lo que hace y las fotos ----
-def _img_thumb(b64, mt):
-    """Miniatura RGB565 (max 240 px) para la pantalla de ORBIT: (bytes, w, h) o None. Necesita ffmpeg."""
-    import base64, shutil, subprocess, tempfile
+# ---- la conversacion para verla en ORBIT como en /rc: tus mensajes, lo que dice Claude, lo que hace, y las fotos y videos ----
+VIDEO_EXT = (".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v", ".gif")
+IMAGE_EXT = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
+
+def _thumb(src, video=False):
+    """Miniatura RGB565 (max 240 px) de un archivo de imagen, o del primer segundo de un video: (bytes, w, h) o None."""
+    import shutil, subprocess, tempfile
     ff = shutil.which("ffmpeg")
     if not ff:
         return None
     try:
-        raw = base64.b64decode(b64)
         with tempfile.TemporaryDirectory() as d:
-            src = os.path.join(d, "i")
-            open(src, "wb").write(raw)
-            pr = subprocess.run([ff, "-v", "error", "-i", src, "-vf", "scale=240:240:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2",
-                                 "-frames:v", "1", "-f", "image2", "-c:v", "png", os.path.join(d, "o.png")], capture_output=True, timeout=30)
-            if pr.returncode:
+            png = os.path.join(d, "o.png")
+            vf = "scale=240:240:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2"
+            pr = None
+            for ss in (["-ss", "1"], []) if video else ([],):
+                pr = subprocess.run([ff, "-v", "error", "-y"] + ss + ["-i", src, "-vf", vf, "-frames:v", "1", "-f", "image2", "-c:v", "png", png],
+                                    capture_output=True, timeout=40)
+                if not pr.returncode and os.path.exists(png):
+                    break
+            if pr is None or pr.returncode or not os.path.exists(png):
                 return None
-            info = subprocess.run([ff, "-v", "error", "-i", os.path.join(d, "o.png"), "-f", "rawvideo", "-pix_fmt", "rgb565le", "-"], capture_output=True, timeout=30)
-            # tamano: lo leemos de la cabecera del png
-            png = open(os.path.join(d, "o.png"), "rb").read()
-            w, h = int.from_bytes(png[16:20], "big"), int.from_bytes(png[20:24], "big")
-            if info.returncode or len(info.stdout) != w * h * 2:
+            raw = subprocess.run([ff, "-v", "error", "-i", png, "-f", "rawvideo", "-pix_fmt", "rgb565le", "-"], capture_output=True, timeout=30)
+            hd = open(png, "rb").read(24)
+            w, h = int.from_bytes(hd[16:20], "big"), int.from_bytes(hd[20:24], "big")
+            if raw.returncode or len(raw.stdout) != w * h * 2 or w < 2 or h < 2:
                 return None
-            return info.stdout, w, h
+            return raw.stdout, w, h
     except Exception:
         return None
 
-def chat_items(lines, maxn=40):
-    """Lo ultimo de la conversacion, en orden: [{k:'u'|'a'|'x'|'i', t, ...}]"""
+def _img_thumb(b64, mt=None):
+    """Lo mismo, de una imagen que va dentro de la conversacion (base64)."""
+    import base64, tempfile
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "i")
+            open(src, "wb").write(base64.b64decode(b64))
+            return _thumb(src)
+    except Exception:
+        return None
+
+def chat_items(objs, maxn=40):
+    """Lo ultimo de la conversacion, en orden: [{k:'u'|'a'|'x', t} | {k:'i', img|file, me, v, n}]"""
     out = []
     tools = []
 
     def flush():
         if tools:
-            t = tools[0] if len(tools) == 1 else "%s y %d más" % (tools[-1], len(tools) - 1)
-            out.append({"k": "x", "t": short(t, 90)})
+            t = tools_line(tools)
+            if t:
+                out.append({"k": "x", "t": t})
             tools.clear()
 
-    for ln in lines:
-        try:
-            o = json.loads(ln)
-        except Exception:
-            continue
+    for o in objs:
+        if isinstance(o, str):
+            try:
+                o = json.loads(o)
+            except Exception:
+                continue
         ty = o.get("type")
-        if ty not in ("user", "assistant") or o.get("isMeta") or o.get("isSidechain"):
+        if ty not in ("user", "assistant") or o.get("isMeta") or o.get("isSidechain") or o.get("isCompactSummary"):
             continue
         c = (o.get("message") or {}).get("content")
         if ty == "user":
-            if isinstance(c, str):
-                if c.startswith("<") or not c.strip():
-                    continue
-                flush()
-                out.append({"k": "u", "t": clean(c, 600)})
-                continue
-            for x in c or []:
+            blocks = [{"type": "text", "text": c}] if isinstance(c, str) else (c or [])
+            for x in blocks:
                 if not isinstance(x, dict):
                     continue
-                if x.get("type") == "text" and x.get("text", "").strip() and not x["text"].startswith("<"):
+                if x.get("type") == "text":
+                    tx = str(x.get("text") or "").strip()
+                    if not tx or tx.startswith("<"):
+                        continue
                     flush()
-                    out.append({"k": "u", "t": clean(x["text"], 600)})
+                    if tx.startswith("[Request interrupted"):
+                        out.append({"k": "x", "t": "Lo paraste"})
+                    else:
+                        out.append({"k": "u", "t": clean(tx, 600)})
                 elif x.get("type") == "image":
                     flush()
                     out.append({"k": "i", "img": x.get("source") or {}, "me": True})
-                elif x.get("type") == "tool_result" and isinstance(x.get("content"), list):
-                    for y in x["content"]:
-                        if isinstance(y, dict) and y.get("type") == "image":
-                            flush()
-                            out.append({"k": "i", "img": y.get("source") or {}})
         else:
             for x in c if isinstance(c, list) else []:
-                if x.get("type") == "text" and x.get("text", "").strip():
-                    flush()
-                    out.append({"k": "a", "t": clean(x["text"], 1500)})
+                if not isinstance(x, dict):
+                    continue
+                if x.get("type") == "text" and str(x.get("text") or "").strip():
+                    t = prose(x["text"], 1500)
+                    if t:
+                        flush()
+                        out.append({"k": "a", "t": t})
                 elif x.get("type") == "tool_use":
-                    tools.append(tool_text(x.get("name", ""), x.get("input")))
+                    ti = x.get("input") if isinstance(x.get("input"), dict) else {}
+                    if x.get("name") == "SendUserFile":  # lo que te manda: fotos y videos, con su pie
+                        flush()
+                        cap = prose(ti.get("caption"), 400)
+                        if cap:
+                            out.append({"k": "a", "t": cap})
+                        for p in (ti.get("files") or [])[:6]:
+                            out.append({"k": "i", "file": str(p)})
+                    else:
+                        tools.append((x.get("name", ""), ti))
     flush()
     return out[-maxn:]
 
-def send_chat(sid, lines):
-    """Manda la conversacion a ORBIT si ha cambiado (las fotos, una vez cada una)."""
-    items = chat_items(lines)
+def _mark(h):
+    return os.path.join(CACHE, "chat", "img-" + h)
+
+FIT = "scale=466:466:force_original_aspect_ratio=decrease,scale=trunc(iw/16)*16:trunc(ih/16)*16"
+
+def _keep_full(h, src):
+    """Guarda la imagen a 466 px (JPEG) para verla en grande en ORBIT aunque el original ya no este."""
+    import shutil, subprocess
+    ff = shutil.which("ffmpeg")
+    if not ff:
+        return
+    try:
+        subprocess.run([ff, "-v", "error", "-y", "-i", src, "-vf", FIT, "-frames:v", "1", "-q:v", "3", "-pix_fmt", "yuvj420p",
+                        os.path.join(CACHE, "chat", "full-" + h + ".jpg")], capture_output=True, timeout=40)
+    except Exception:
+        pass
+
+def big_media(h):
+    """Para verlo en grande en ORBIT: (bytes, 'img'|'vid', nombre) o None. Imagen: JPEG de 466 px. Video: AVI MJPEG sin sonido."""
+    import shutil, subprocess, tempfile
+    h = re.sub(r"[^0-9a-f]", "", str(h))[:16]
+    d = os.path.join(CACHE, "chat")
+    path = ""
+    try:
+        path = open(os.path.join(d, "src-" + h)).read()
+    except Exception:
+        pass
+    name = os.path.basename(path)[:40]
+    full = os.path.join(d, "full-" + h + ".jpg")
+    if os.path.splitext(path)[1].lower() not in VIDEO_EXT:
+        if not os.path.exists(full) and path and os.path.exists(path):
+            _keep_full(h, path)
+        return (open(full, "rb").read(), "img", name) if os.path.exists(full) else None
+    ff = shutil.which("ffmpeg")
+    if not ff or not os.path.exists(path):
+        return None
+    with tempfile.TemporaryDirectory() as td:
+        o = os.path.join(td, "o.avi")
+        for secs, fps, q in ((60, 15, 6), (60, 12, 10), (40, 10, 14), (25, 10, 20)):
+            pr = subprocess.run([ff, "-v", "error", "-y", "-i", path, "-t", str(secs), "-an", "-vf", "fps=%d,%s" % (fps, FIT),
+                                 "-c:v", "mjpeg", "-q:v", str(q), "-pix_fmt", "yuvj420p", "-f", "avi", o], capture_output=True, timeout=300)
+            if not pr.returncode and os.path.getsize(o) < 7.5e6:
+                return open(o, "rb").read(), "vid", name
+    return None
+
+def send_big(h):
+    """ORBIT ha pedido ver esto en grande: se convierte y se manda (sale solo en su pantalla)."""
+    from urllib.parse import quote
+    try:
+        m = big_media(h)
+    except Exception:
+        m = None
+    if not m:
+        call("/v1/event", {"t": "Claude", "m": "Ese archivo ya no está en el ordenador", "k": "test"})
+        return False
+    data, kind, name = m
+    return call_raw("/v1/media?k=%s&n=%s" % (kind, quote(name)), data, timeout=120) is not None
+
+def context_of(objs):
+    """Cuanto lleva gastado de su ventana de contexto: {'p': tanto por ciento, 'm': modelo} o None.
+    Los tokens salen del ultimo mensaje de Claude; el tamano de la ventana, del catalogo de modelos que guarda
+    Claude Code en este ordenador (no se supone: si no esta, no se manda)."""
+    import glob
+    for o in reversed(objs):
+        if isinstance(o, dict) and o.get("type") == "assistant":
+            m = o.get("message") or {}
+            u = m.get("usage") or {}
+            used = sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+            model = str(m.get("model") or "")
+            if not used or not model or model.startswith("<"):
+                continue
+            base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+            files = [f for f in glob.glob(os.path.join(base, "cache", "model-catalog", "*-cc.json"))]
+            for fp in sorted(files, key=lambda f: -os.path.getmtime(f)):
+                try:
+                    for e in json.load(open(fp))["catalog"]["config"]["models"]:
+                        if e.get("id") == model and int(e["runtime"]["max_input_tokens"]) > 0:
+                            return {"p": min(100, round(used * 100 / int(e["runtime"]["max_input_tokens"]))),
+                                    "m": str(e.get("short_name") or e.get("name") or model)[:24]}
+                except Exception:
+                    pass
+            return None
+    return None
+
+def _media_item(it):
+    """Prepara una foto o un video: sube la miniatura (una vez) y deja {k:'i',h,w,hh,v,n,me}; si no se puede, una linea."""
+    if "img" in it:
+        src = it.pop("img")
+        data = src.get("data") or ""
+        if not data:
+            return {"k": "x", "t": "Una imagen"}
+        h = hashlib.sha1(data.encode()).hexdigest()[:16]
+        make = lambda: _img_thumb(data)
+        name, video, path = "", False, ""
+
+        def keep():
+            import base64, tempfile
+            with tempfile.TemporaryDirectory() as td:
+                open(os.path.join(td, "i"), "wb").write(base64.b64decode(data))
+                _keep_full(h, os.path.join(td, "i"))
+    else:
+        path = it.pop("file")
+        name = os.path.basename(path)
+        ext = os.path.splitext(name)[1].lower()
+        video = ext in VIDEO_EXT
+        if not video and ext not in IMAGE_EXT:
+            return {"k": "x", "t": "Te envió un archivo: " + name[:50]}
+        try:
+            st = os.stat(path)
+            h = hashlib.sha1(("%s|%d|%d" % (path, st.st_size, int(st.st_mtime))).encode()).hexdigest()[:16]
+        except Exception:
+            h = ""
+            for fn in os.listdir(os.path.join(CACHE, "chat")):  # ya no esta el archivo: si se subio antes, sigue saliendo
+                if fn.startswith("src-"):
+                    try:
+                        if open(os.path.join(CACHE, "chat", fn)).read() == path:
+                            h = fn[4:]
+                    except Exception:
+                        pass
+            if not h or not os.path.exists(_mark(h)):
+                return {"k": "x", "t": ("Te envió un vídeo: " if video else "Te envió una imagen: ") + name[:50]}
+        make = lambda: _thumb(path, video)
+        keep = (lambda: None) if video else (lambda: _keep_full(h, path))
+    out = {"k": "i", "h": h, "me": bool(it.get("me"))}
+    if video:
+        out["v"] = 1
+    if name:
+        out["n"] = name[:40]
+    if os.path.exists(_mark(h)):
+        try:
+            out["w"], out["hh"] = json.load(open(_mark(h)))
+            return out
+        except Exception:
+            pass
+    th = make()
+    if not th:
+        return {"k": "x", "t": ("Un vídeo: " if video else "Una imagen: ") + name[:50] if name else "Una imagen"}
+    raw, w, hh = th
+    if call_raw("/v1/chatimg?h=%s&w=%d&hh=%d" % (h, w, hh), raw) is None:
+        return {"k": "x", "t": "Una imagen (no ha llegado a ORBIT)"}
+    json.dump([w, hh], open(_mark(h), "w"))
+    try:
+        keep()
+    except Exception:
+        pass
+    if path:
+        open(os.path.join(CACHE, "chat", "src-" + h), "w").write(path)
+    out["w"], out["hh"] = w, hh
+    return out
+
+def send_chat(sid, objs):
+    """Manda la conversacion a ORBIT si ha cambiado (las fotos, una vez cada una). objs: de read_events."""
+    items = chat_items(objs)
     if not items:
         return
     d = os.path.join(CACHE, "chat")
     os.makedirs(d, exist_ok=True)
-    for it in items:
-        if it["k"] != "i":
-            continue
-        src = it.pop("img")
-        data = src.get("data") or ""
-        h = hashlib.sha1(data.encode()).hexdigest()[:16]
-        it["h"] = h
-        mark = os.path.join(d, "img-" + h)
-        if os.path.exists(mark):
-            try:
-                it["w"], it["hh"] = json.load(open(mark))
-            except Exception:
-                pass
-            continue
-        th = _img_thumb(data, src.get("media_type")) if data else None
-        if not th:
-            it["k"], it["t"] = "x", "Imagen (no se puede ver aquí)"
-            continue
-        raw, w, hh = th
-        if call_raw("/v1/chatimg?h=%s&w=%d&hh=%d" % (h, w, hh), raw) is not None:
-            json.dump([w, hh], open(mark, "w"))
-            it["w"], it["hh"] = w, hh
-        else:
-            it["k"], it["t"] = "x", "Imagen"
+    items = [_media_item(it) if it["k"] == "i" else it for it in items]
     body = {"sid": sid, "items": items}
-    while len(json.dumps(body, ensure_ascii=False).encode()) > 28000 and len(items) > 4:
+    while len(json.dumps(body, ensure_ascii=False).encode()) > 36000 and len(items) > 4:
         items.pop(0)
     sig = hashlib.sha1(json.dumps(items, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     sf = os.path.join(d, re.sub(r"[^0-9a-zA-Z-]", "", sid)[:60])

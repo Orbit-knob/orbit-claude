@@ -5,7 +5,7 @@ abrieron antes de instalar el plugin) y le cuenta a ORBIT en que estan. Solo lee
 Uno por usuario (con cerrojo)."""
 import fcntl, glob, json, os, re, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import send_chat, CACHE, call, conf, folder_key, short, clean, tool_text, read_tail, title_of, name_for, last_reply
+from common import send_chat, CACHE, call, conf, folder_key, short, prose, short_prose, tool_text, read_events, name_for, last_reply, context_of, send_big
 
 PROJ = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects")
 os.makedirs(CACHE, exist_ok=True)
@@ -100,17 +100,9 @@ def sessions():
                 res[os.path.basename(f)[:-6]] = (cwd, f)
     return res
 
-def state(path):
-    lines = read_tail(path)
-    age = time.time() - os.path.getmtime(path)
+def state(objs, age):
     s, t, f = "abierta", "", ""
-    for ln in reversed(lines):
-        try:
-            o = json.loads(ln)
-        except Exception:
-            continue
-        if o.get("type") not in ("user", "assistant") or o.get("isMeta"):
-            continue
+    for o in reversed(objs):
         c = (o.get("message") or {}).get("content")
         if o["type"] == "assistant" and isinstance(c, list):
             tools = [x for x in c if x.get("type") == "tool_use"]
@@ -120,26 +112,43 @@ def state(path):
                     s, t = "trabajando", tool_text(tu.get("name", ""), tu.get("input"))
                 else:
                     s, t = "esperando", "Esperando (quizá te pide algo en el terminal)"
+            elif any(x.get("type") == "text" for x in c):
+                r = last_reply([o])
+                s, t, f = "listo", short_prose(r), prose(r, 3000)
             else:
-                r = last_reply([ln])
-                s, t, f = "listo", short(r), clean(r)
+                continue  # solo pensaba
             break
         if o["type"] == "user":
-            if isinstance(c, list) and any(x.get("type") == "tool_result" for x in c):
+            if isinstance(c, list) and any(isinstance(x, dict) and x.get("type") == "tool_result" for x in c):
                 s, t = ("trabajando", "Trabajando") if age < 90 else ("esperando", "Esperando")
             else:
                 txt = c if isinstance(c, str) else " ".join(x.get("text", "") for x in (c or []) if isinstance(x, dict))
-                if txt.startswith("<"):
+                if txt.startswith("<") or not txt.strip():
                     continue  # avisos internos, no lo que escribiste
                 s, t = ("pensando", short(txt)) if age < 600 else ("esperando", short(txt))
             break
-    return s, t, f, title_of(lines)
+    return s, t, f
 
 def hooked(sid):
     p = os.path.join(CACHE, "hooked", sid)
     return os.path.exists(p) and time.time() - os.path.getmtime(p) < 7 * 86400
 
-sent, idle_since = {}, None
+def wants():
+    """ORBIT pide ver en grande una foto o un video de la conversacion (al tocarlo): se convierte y se le manda."""
+    while True:
+        r = call("/v1/wants", timeout=35)
+        if r is None:
+            time.sleep(15)
+            continue
+        for w in r.get("q", []):
+            try:
+                send_big(w.get("h"))
+            except Exception:
+                pass
+
+import threading
+threading.Thread(target=wants, daemon=True).start()
+sent, seen, idle_since = {}, {}, None
 while True:
     if not conf()[0]:
         sys.exit(0)  # desconectado
@@ -150,20 +159,41 @@ while True:
         idle_since = time.time()
     elif time.time() - idle_since > 1800:
         sys.exit(0)
+    busy = False
     for sid, (cwd, path) in live.items():
         if hooked(sid):
             continue
-        s, t, f, title = state(path)
-        key = (s, t, title)
-        if sent.get(sid, (None, 0))[0] == key and time.time() - sent[sid][1] < 600:
+        try:
+            mt = os.path.getmtime(path)
+        except OSError:
             continue
-        body = {"sid": sid, "n": name_for(cwd, title), "s": s, "t": t, "c": folder_key(cwd)}
-        if f:
-            body["f"] = f
-        if call("/v1/sess", body) is not None:
+        age = time.time() - mt
+        busy = busy or age < 120
+        # solo se lee si el archivo ha cambiado (o para pasar de "trabajando" a "esperando" cuando lleva rato quieto)
+        last = seen.get(sid)
+        if last and last[0] == mt and not (last[1] < 90 <= age) and time.time() - sent.get(sid, (None, 0))[1] < 600:
+            continue
+        objs, title = read_events(path)
+        s, t, f = state(objs, age)
+        seen[sid] = (mt, age)
+        ctx = context_of(objs)
+        key = (s, t, title, (ctx or {}).get("p"))
+        if sent.get(sid, (None, 0))[0] != key or time.time() - sent[sid][1] >= 600:
+            body = {"sid": sid, "n": name_for(cwd, title), "s": s, "t": t, "c": folder_key(cwd)}
+            if f:
+                body["f"] = f
+            if ctx:
+                body["ctx"] = ctx
+            if call("/v1/sess", body) is None:
+                seen.pop(sid, None)
+                continue
             sent[sid] = (key, time.time())
-            send_chat(sid, read_tail(path))
+        try:
+            send_chat(sid, objs)
+        except Exception:
+            pass
     for sid in [k for k in sent if k not in live]:  # se cerro
         call("/v1/sess", {"sid": sid, "s": "end", "c": ""})
         del sent[sid]
-    time.sleep(10)
+        seen.pop(sid, None)
+    time.sleep(4 if busy else 10)

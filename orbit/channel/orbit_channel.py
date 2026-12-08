@@ -9,6 +9,17 @@ ON = os.environ.get("ORBIT_CHANNEL") == "1"
 C = hashlib.sha1(os.path.normcase(os.path.abspath(os.getcwd())).encode()).hexdigest()[:16]
 lock = threading.Lock()
 
+def my_sid():
+    """La sesion de Claude Code que ha abierto este canal (la apunta Claude Code en ~/.claude/sessions/<pid>.json).
+    Asi dos sesiones en la misma carpeta no se quitan los mensajes ni los permisos."""
+    try:
+        base = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+        o = json.load(open(os.path.join(base, "sessions", "%d.json" % os.getppid())))
+        sid = str(o.get("sessionId") or "")
+        return sid if 8 <= len(sid) <= 40 and all(ch.isalnum() or ch == "-" for ch in sid) else ""
+    except Exception:
+        return ""
+
 def conf():
     try:
         d = json.load(open(CONF))
@@ -31,13 +42,14 @@ def call(path, body=None, timeout=10):
         return json.loads(x.read() or b"{}")
 
 def listen():
-    last = 0
+    last, told = 0, None
     while True:
         try:
-            if time.time() - last > 1800:  # "este canal escucha" (y cada media hora)
-                call("/v1/sess", {"chan": True, "c": C})
-                last = time.time()
-            for it in (call("/v1/inbox?c=" + C, timeout=35) or {}).get("q", []):
+            sid = my_sid()
+            if time.time() - last > 1800 or sid != told:  # "este canal escucha" (cada media hora, y si la sesion cambia: /clear)
+                call("/v1/sess", {"chan": True, "c": C, "sid": sid} if sid else {"chan": True, "c": C})
+                last, told = time.time(), sid
+            for it in (call("/v1/inbox?c=" + C + ("&sid=" + sid if sid else ""), timeout=35) or {}).get("q", []):
                 if it.get("k") == "say" and it.get("text"):
                     out({"jsonrpc": "2.0", "method": "notifications/claude/channel", "params": {"content": it["text"], "meta": {"desde": "orbit"}}})
                 elif it.get("k") == "perm" and it.get("rid"):
@@ -123,13 +135,15 @@ for line in sys.stdin:
         if ON:
             caps["experimental"] = {"claude/channel": {}, "claude/channel/permission": {}}
         out({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": (m.get("params") or {}).get("protocolVersion", "2025-06-18"),
-             "capabilities": caps, "serverInfo": {"name": "orbit", "version": "1.7.1"}, "instructions": INSTR if ON else ""}})
+             "capabilities": caps, "serverInfo": {"name": "orbit", "version": "1.8.0"}, "instructions": INSTR if ON else ""}})
         if ON:
             threading.Thread(target=listen, daemon=True).start()
     elif meth == "notifications/claude/channel/permission_request":
         p = m.get("params") or {}
         try:
-            call("/v1/perm", {"c": C, "rid": p.get("request_id"), "tool": p.get("tool_name"), "d": p.get("description") or p.get("input_preview")})
+            # d: la frase (si la hay); raw: el detalle tal cual, que en ORBIT solo sale si se pide "Ver detalle"
+            call("/v1/perm", {"c": C, "sid": my_sid(), "rid": p.get("request_id"), "tool": p.get("tool_name"),
+                              "d": p.get("description") or "", "raw": str(p.get("input_preview") or p.get("description") or "")[:600]})
         except Exception:
             pass
     elif meth == "tools/list":

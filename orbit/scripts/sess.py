@@ -3,7 +3,7 @@
 Manda: nombre, estado, una frase corta y, al terminar, la respuesta (para leerla o escucharla en ORBIT)."""
 import json, os, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import send_chat, CACHE, call, folder_key, short, clean, tool_text, read_tail, title_of, name_for, last_reply, mark_hooked, conf
+from common import send_chat, CACHE, call, folder_key, short, prose, short_prose, tool_text, read_events, name_for, last_reply, mark_hooked, conf, context_of
 
 try:
     ev = json.load(sys.stdin)
@@ -14,7 +14,21 @@ if not conf()[0]:
 name = ev.get("hook_event_name", "")
 cwd = ev.get("cwd") or os.getcwd()
 sid = ev.get("session_id") or folder_key(cwd)
-lines = read_tail(ev.get("transcript_path")) if name in ("SessionStart", "Stop", "Notification", "UserPromptSubmit") else []
+tp = ev.get("transcript_path")
+safe = "".join(ch for ch in sid if ch.isalnum() or ch == "-")[:60]
+st = os.path.join(CACHE, "chat", "t-" + safe)
+tf = os.path.join(CACHE, "chat", "title-" + safe)
+# mientras trabaja, la conversacion se lee (y se manda) como mucho cada 6 s
+due = name != "PreToolUse" or not os.path.exists(st) or time.time() - os.path.getmtime(st) > 6
+objs, title = read_events(tp) if tp and due and name != "SessionEnd" else ([], "")
+try:
+    os.makedirs(os.path.dirname(st), exist_ok=True)
+    if title:
+        open(tf, "w").write(title)
+    else:
+        title = open(tf).read()
+except Exception:
+    pass
 s, t, f = None, "", ""
 if name == "SessionStart":
     s = "abierta"
@@ -35,32 +49,27 @@ elif name == "Notification":
     if "waiting for your input" in m:
         t = "Te está esperando"
     elif "permission to use" in m:
-        t = "Pide permiso para usar " + m.split("permission to use", 1)[1].strip()
+        t = "Pide permiso para usar " + short_prose(m.split("permission to use", 1)[1].strip(), 40)
     else:
-        t = short(m)
+        t = short_prose(m)
 elif name == "Stop":
-    r = ev.get("last_assistant_message") or last_reply(lines)
-    s, t, f = "listo", short(r), clean(r)
+    r = ev.get("last_assistant_message") or last_reply(objs)
+    s, t, f = "listo", short_prose(r), prose(r, 3000)
 elif name == "SessionEnd":
     s = "end"
 if not s:
     sys.exit(0)
 mark_hooked(sid)
-body = {"sid": sid, "s": s, "t": t, "c": folder_key(cwd)}
-title = title_of(lines) if lines else ""
-if title or name != "PreToolUse":
-    body["n"] = name_for(cwd, title)
-else:  # sin leer el archivo (va rapido): el nombre que ya tenia
-    body["n"] = name_for(cwd, title_of(read_tail(ev.get("transcript_path"), 60000)))
+body = {"sid": sid, "s": s, "t": t, "c": folder_key(cwd), "n": name_for(cwd, title)}
 if f:
     body["f"] = f
+ctx = context_of(objs) if objs else None
+if ctx:
+    body["ctx"] = ctx
 call("/v1/sess", body, timeout=4)
-# la conversacion (como en /rc); mientras trabaja, como mucho cada 6 s
 try:
-    st = os.path.join(CACHE, "chat", "t-" + "".join(ch for ch in sid if ch.isalnum() or ch == "-")[:60])
-    if name != "PreToolUse" or not os.path.exists(st) or time.time() - os.path.getmtime(st) > 6:
-        os.makedirs(os.path.dirname(st), exist_ok=True)
+    if due and objs:
         open(st, "w").close()
-        send_chat(sid, lines or read_tail(ev.get("transcript_path")))
+        send_chat(sid, objs)
 except Exception:
     pass
