@@ -442,7 +442,7 @@ def make_video(h):
     tmp = avi + ".%d.tmp" % os.getpid()
     try:
         for secs, fps, q in ((90, 15, 13), (90, 15, 18), (60, 12, 22), (45, 10, 26)):
-            for audio in (["-c:a", "libmp3lame", "-b:a", "32k", "-ar", "16000", "-ac", "1"], ["-an"]):
+            for audio in (["-c:a", "libmp3lame", "-b:a", "64k", "-ar", "22050", "-ac", "1", "-af", "loudnorm=I=-18:TP=-3"], ["-an"]):
                 pr = subprocess.run([ff, "-v", "error", "-y", "-i", path, "-t", str(secs), "-vf", "fps=%d,%s" % (fps, VFIT),
                                      "-c:v", "mjpeg", "-q:v", str(q), "-pix_fmt", "yuvj420p"] + audio + ["-f", "avi", tmp], capture_output=True, timeout=600)
                 if not pr.returncode:
