@@ -186,7 +186,7 @@ def read_tail(path, size=400000):
     except Exception:
         return []
 
-def read_events(path, texts=48, max_bytes=64 << 20):
+def read_events(path, texts=150, max_bytes=64 << 20):
     """Lee la conversacion desde el final, a trozos, hasta tener bastantes mensajes (los archivos pesan cientos
     de megas y casi todo son registros internos e imagenes). -> (objetos user/assistant en orden, titulo)"""
     objs, title, ctitle, got = [], "", "", 0
@@ -321,7 +321,7 @@ def _img_thumb(b64, mt=None):
     except Exception:
         return None
 
-def chat_items(objs, maxn=40):
+def chat_items(objs, maxn=80):
     """Lo ultimo de la conversacion, en orden: [{k:'u'|'a'|'x', t} | {k:'i', img|file, me, v, n}]"""
     out = []
     tools = []
@@ -416,17 +416,75 @@ def big_media(h):
         if not os.path.exists(full) and path and os.path.exists(path):
             _keep_full(h, path)
         return (open(full, "rb").read(), "img", name) if os.path.exists(full) else None
+    avi = os.path.join(d, "big-" + h + ".avi")
+    if not os.path.exists(avi) and not make_video(h):
+        return None
+    return open(avi, "rb").read(), "vid", name
+
+VFIT = "scale=416:416:force_original_aspect_ratio=decrease,scale=trunc(iw/16)*16:trunc(ih/16)*16"
+
+def make_video(h):
+    """Deja el video listo para ORBIT (chat/big-<h>.avi): pequeno y ligero para su wifi (416 px, 15 fps, MJPEG) con el
+    sonido en MP3. Se hace en cuanto aparece en la conversacion: al tocarlo ya esta."""
+    import shutil, subprocess
+    h = re.sub(r"[^0-9a-f]", "", str(h))[:16]
+    d = os.path.join(CACHE, "chat")
+    avi = os.path.join(d, "big-" + h + ".avi")
+    if os.path.exists(avi):
+        return True
+    try:
+        path = open(os.path.join(d, "src-" + h)).read()
+    except Exception:
+        return False
     ff = shutil.which("ffmpeg")
     if not ff or not os.path.exists(path):
-        return None
-    with tempfile.TemporaryDirectory() as td:
-        o = os.path.join(td, "o.avi")
-        for secs, fps, q in ((60, 15, 6), (60, 12, 10), (40, 10, 14), (25, 10, 20)):
-            pr = subprocess.run([ff, "-v", "error", "-y", "-i", path, "-t", str(secs), "-an", "-vf", "fps=%d,%s" % (fps, FIT),
-                                 "-c:v", "mjpeg", "-q:v", str(q), "-pix_fmt", "yuvj420p", "-f", "avi", o], capture_output=True, timeout=300)
-            if not pr.returncode and os.path.getsize(o) < 7.5e6:
-                return open(o, "rb").read(), "vid", name
-    return None
+        return False
+    tmp = avi + ".%d.tmp" % os.getpid()
+    try:
+        for secs, fps, q in ((90, 15, 13), (90, 15, 18), (60, 12, 22), (45, 10, 26)):
+            for audio in (["-c:a", "libmp3lame", "-b:a", "32k", "-ar", "16000", "-ac", "1"], ["-an"]):
+                pr = subprocess.run([ff, "-v", "error", "-y", "-i", path, "-t", str(secs), "-vf", "fps=%d,%s" % (fps, VFIT),
+                                     "-c:v", "mjpeg", "-q:v", str(q), "-pix_fmt", "yuvj420p"] + audio + ["-f", "avi", tmp], capture_output=True, timeout=600)
+                if not pr.returncode:
+                    break
+            if pr.returncode:
+                return False
+            dur = 0.0
+            try:
+                dur = float(subprocess.run([shutil.which("ffprobe") or "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", tmp],
+                                           capture_output=True, timeout=30).stdout.decode().strip() or 0)
+            except Exception:
+                pass
+            size = os.path.getsize(tmp)
+            if size < 7.5e6 and (not dur or size / dur < 125000):  # que quepa y que el wifi pueda con el
+                os.replace(tmp, avi)
+                return True
+        if os.path.exists(tmp) and os.path.getsize(tmp) < 7.5e6:
+            os.replace(tmp, avi)
+            return True
+        return False
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+def prepare_videos():
+    """Convierte ya los videos recientes de las conversaciones (y borra los convertidos de hace mas de un dia)."""
+    d = os.path.join(CACHE, "chat")
+    try:
+        names = os.listdir(d)
+    except Exception:
+        return
+    now = time.time()
+    for fn in names:
+        fp = os.path.join(d, fn)
+        try:
+            if fn.startswith("big-") and now - os.path.getmtime(fp) > 86400:
+                os.remove(fp)
+            elif fn.startswith("src-") and now - os.path.getmtime(fp) < 6 * 3600:
+                if os.path.splitext(open(fp).read())[1].lower() in VIDEO_EXT:
+                    make_video(fn[4:])
+        except Exception:
+            pass
 
 def send_big(h):
     """ORBIT ha pedido ver esto en grande: se convierte y se manda (sale solo en su pantalla)."""
@@ -542,7 +600,11 @@ def send_chat(sid, objs):
     os.makedirs(d, exist_ok=True)
     items = [_media_item(it) if it["k"] == "i" else it for it in items]
     body = {"sid": sid, "items": items}
-    while len(json.dumps(body, ensure_ascii=False).encode()) > 36000 and len(items) > 4:
+    # historia de verdad: muchos mensajes; los de mas atras, si son muy largos, resumidos (lo ultimo va entero)
+    for it in items[:-24]:
+        if it.get("k") == "a" and len(it.get("t", "")) > 700:
+            it["t"] = it["t"][:700].rsplit(" ", 1)[0] + "…"
+    while len(json.dumps(body, ensure_ascii=False).encode()) > 88000 and len(items) > 4:
         items.pop(0)
     sig = hashlib.sha1(json.dumps(items, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     sf = os.path.join(d, re.sub(r"[^0-9a-zA-Z-]", "", sid)[:60])

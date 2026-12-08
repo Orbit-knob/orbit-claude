@@ -5,7 +5,7 @@ abrieron antes de instalar el plugin) y le cuenta a ORBIT en que estan. Solo lee
 Uno por usuario (con cerrojo)."""
 import fcntl, glob, json, os, re, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import send_chat, CACHE, call, conf, folder_key, short, prose, short_prose, tool_text, read_events, name_for, last_reply, context_of, send_big
+from common import prepare_videos, send_chat, CACHE, call, conf, folder_key, short, prose, short_prose, tool_text, read_events, name_for, last_reply, context_of, send_big
 
 PROJ = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects")
 os.makedirs(CACHE, exist_ok=True)
@@ -146,8 +146,18 @@ def wants():
             except Exception:
                 pass
 
+def videos():
+    """Los videos de las conversaciones se dejan convertidos antes de que los pidas."""
+    while True:
+        try:
+            prepare_videos()
+        except Exception:
+            pass
+        time.sleep(20)
+
 import threading
 threading.Thread(target=wants, daemon=True).start()
+threading.Thread(target=videos, daemon=True).start()
 sent, seen, idle_since = {}, {}, None
 while True:
     if not conf()[0]:

@@ -1,6 +1,6 @@
 {
   "name": "orbit",
-  "version": "1.8.1",
+  "version": "1.8.2",
   "description": "Conecta Claude Code con tu ORBIT: ves en la rueda qué hace cada sesión, te avisa cuando termina o necesita permiso, y con orbit-claude puedes aprobar y hablarle desde ORBIT. Empareja con /orbit:pair.",
   "author": {
     "name": "ORBIT"
