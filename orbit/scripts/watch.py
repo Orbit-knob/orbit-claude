@@ -5,7 +5,7 @@ abrieron antes de instalar el plugin) y le cuenta a ORBIT en que estan. Solo lee
 Uno por usuario (con cerrojo)."""
 import fcntl, glob, json, os, re, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import limit_of, limit_once, prepare_videos, send_chat, CACHE, call, conf, folder_key, short, prose, short_prose, tool_text, read_events, name_for, last_reply, context_of, send_big
+from common import HOST, limit_of, limit_once, prepare_videos, send_chat, CACHE, call, conf, folder_key, short, prose, short_prose, tool_text, read_events, name_for, last_reply, context_of, send_big
 
 PROJ = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "projects")
 os.makedirs(CACHE, exist_ok=True)
@@ -170,6 +170,24 @@ threading.Thread(target=videos, daemon=True).start()
 sent, seen, idle_since = {}, {}, None
 bgc, bgsent = {}, {}
 limc, limsent = {}, {}
+usage_sent = [None, 0]
+def usage_now():
+    """{p5, r5, p7, r7} de la linea de estado mas reciente (ventana de 5 h y semana), si es de hace menos de 6 h."""
+    best = None
+    for f in glob.glob(os.path.expanduser("~/.cache/orbit/statusline/*.json")):
+        try:
+            if best is None or os.path.getmtime(f) > os.path.getmtime(best):
+                best = f
+        except OSError:
+            pass
+    if not best or time.time() - os.path.getmtime(best) > 6 * 3600:
+        return None
+    rl = (json.load(open(best)).get("rate_limits") or {})
+    a, b = rl.get("five_hour") or {}, rl.get("seven_day") or {}
+    if "used_percentage" not in a:
+        return None
+    return {"p5": a.get("used_percentage"), "r5": a.get("resets_at"), "p7": b.get("used_percentage"), "r7": b.get("resets_at")}
+
 while True:
     if not conf()[0]:
         sys.exit(0)  # desconectado
@@ -266,4 +284,11 @@ while True:
         call("/v1/sess", {"sid": sid, "s": "end", "c": ""})
         del sent[sid]
         seen.pop(sid, None)
+    try:  # cuanto lleva gastado la cuenta (lo deja la linea de estado de Claude Code)
+        u = usage_now()
+        if u and (u != usage_sent[0] or time.time() - usage_sent[1] > 600):
+            if call("/v1/usage", dict(u, h=HOST)) is not None:
+                usage_sent[:] = [u, time.time()]
+    except Exception:
+        pass
     time.sleep(4 if busy else 10)
