@@ -1,0 +1,4 @@
+#!/bin/sh
+# Abre Claude Code con el canal de ORBIT: desde la rueda puedes escribirle/dictarle y aprobar permisos.
+# (El canal es una funcion en pruebas de Claude Code: por eso hace falta abrirlo asi. Te pedira confirmar una vez.)
+ORBIT_CHANNEL=1 exec claude --dangerously-load-development-channels plugin:orbit@orbit "$@"

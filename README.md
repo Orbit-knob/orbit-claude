@@ -19,6 +19,20 @@ Después, en Claude Code:
 
 Tu ORBIT vibra y pregunta **«¿Conectar Claude Code?»**: toca **Sí**. Listo. (Tiene que estar en la misma red que el ordenador.)
 
+## Ver y contestar tus sesiones desde ORBIT
+
+En ORBIT, la app **Claude** enseña las sesiones abiertas y qué está haciendo cada una (trabajando, pide permiso, ha terminado…).
+
+Para **aprobar permisos y contestarles** desde la rueda, abre Claude Code con:
+
+```
+orbit-claude
+```
+
+(en vez de `claude`; acepta lo mismo). Usa una función en pruebas de Claude Code (*channels*): la primera vez te pide confirmarlo.
+
+**Qué se envía a ORBIT:** el nombre de la carpeta, el estado y una frase corta (máx. 160 letras: lo que pediste, el comando o archivo que usa, o su última respuesta). Pasa cifrado por el puente de ORBIT y solo lo ve tu ORBIT.
+
 ## Claude normal (claude.ai, app de escritorio y móvil)
 
 En claude.ai: **Ajustes → Conectores → Añadir conector personalizado**, y pega:
