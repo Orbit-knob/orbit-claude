@@ -17,7 +17,10 @@ cwd = ev.get("cwd") or os.getcwd()
 c = hashlib.sha1(os.path.normcase(os.path.abspath(cwd)).encode()).hexdigest()[:16]
 
 def short(t, n=160):
-    t = " ".join(str(t or "").split())
+    t = str(t or "")
+    for a in ("**", "__", "`", "### ", "## ", "# "):  # sin marcas de formato: en ORBIT se ve mejor
+        t = t.replace(a, "")
+    t = " ".join(t.split())
     return t if len(t) <= n else t[: n - 1] + "…"
 
 def tool_text(tn, ti):
@@ -27,8 +30,8 @@ def tool_text(tn, ti):
         return "Editando " + (f or "un archivo")
     if tn == "Read":
         return "Leyendo " + (f or "un archivo")
-    if tn == "Bash":
-        return "$ " + short(ti.get("command"), 120)
+    if tn == "Bash":  # la descripcion que pone Claude se lee mejor que el comando
+        return short(ti.get("description"), 120) if ti.get("description") else "Ejecutando un comando"
     if tn in ("Grep", "Glob"):
         return "Buscando " + short(ti.get("pattern"), 60)
     if tn in ("WebFetch", "WebSearch"):
@@ -36,6 +39,26 @@ def tool_text(tn, ti):
     if tn in ("Task", "Agent"):
         return "Con un ayudante: " + short(ti.get("description"), 80)
     return "Usando " + tn
+
+def last_reply(path):  # lo ultimo que dijo Claude (si el aviso no lo trae)
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(0, f.tell() - 200000))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+        for ln in reversed(lines):
+            try:
+                o = json.loads(ln)
+            except Exception:
+                continue
+            m = o.get("message") or {}
+            if o.get("type") == "assistant" and isinstance(m.get("content"), list):
+                tx = " ".join(x.get("text", "") for x in m["content"] if x.get("type") == "text").strip()
+                if tx:
+                    return tx
+    except Exception:
+        pass
+    return ""
 
 s, t = None, ""
 if name == "SessionStart":
@@ -47,9 +70,15 @@ elif name == "PreToolUse":
 elif name == "Notification":
     nt = ev.get("notification_type", "")
     s = "permiso" if nt == "permission_prompt" or "permission" in str(ev.get("message", "")).lower() else "esperando"
-    t = short(ev.get("message"))
+    m = str(ev.get("message", ""))
+    if "waiting for your input" in m:
+        t = "Te está esperando"
+    elif "permission to use" in m:
+        t = "Pide permiso para usar " + m.split("permission to use", 1)[1].strip()
+    else:
+        t = short(m)
 elif name == "Stop":
-    s, t = "listo", short(ev.get("last_assistant_message"))
+    s, t = "listo", short(ev.get("last_assistant_message") or last_reply(ev.get("transcript_path")))
 elif name == "SessionEnd":
     s = "end"
 if not s:
