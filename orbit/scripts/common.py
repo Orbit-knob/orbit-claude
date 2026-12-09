@@ -292,7 +292,7 @@ def _thumb(src, video=False):
     try:
         with tempfile.TemporaryDirectory() as d:
             png = os.path.join(d, "o.png")
-            vf = "scale=240:240:force_original_aspect_ratio=decrease,scale=trunc(iw/2)*2:trunc(ih/2)*2"
+            vf = "scale=240:240:force_original_aspect_ratio=decrease:flags=lanczos,scale=trunc(iw/2)*2:trunc(ih/2)*2,unsharp=3:3:0.6"
             pr = None
             for ss in (["-ss", "1"], []) if video else ([],):
                 pr = subprocess.run([ff, "-v", "error", "-y"] + ss + ["-i", src, "-vf", vf, "-frames:v", "1", "-f", "image2", "-c:v", "png", png],
@@ -492,7 +492,8 @@ def chat_items(objs, maxn=80):
 def _mark(h):
     return os.path.join(CACHE, "chat", "img-" + h)
 
-FIT = "scale=466:466:force_original_aspect_ratio=decrease,scale=trunc(iw/16)*16:trunc(ih/16)*16"
+# en grande: hasta 1280 px (ORBIT la encaja en pantalla y, al hacer zoom, usa el detalle de verdad)
+FIT = "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease:flags=lanczos,scale=trunc(iw/16)*16:trunc(ih/16)*16"
 
 def _keep_full(h, src):
     """Guarda la imagen a 466 px (JPEG) para verla en grande en ORBIT aunque el original ya no este."""
@@ -501,8 +502,8 @@ def _keep_full(h, src):
     if not ff:
         return
     try:
-        subprocess.run([ff, "-v", "error", "-y", "-i", src, "-vf", FIT, "-frames:v", "1", "-q:v", "3", "-pix_fmt", "yuvj420p",
-                        os.path.join(CACHE, "chat", "full-" + h + ".jpg")], capture_output=True, timeout=40)
+        subprocess.run([ff, "-v", "error", "-y", "-i", src, "-vf", FIT, "-frames:v", "1", "-q:v", "2", "-pix_fmt", "yuvj420p",
+                        os.path.join(CACHE, "chat", "fullhd-" + h + ".jpg")], capture_output=True, timeout=40)
     except Exception:
         pass
 
@@ -517,10 +518,12 @@ def big_media(h):
     except Exception:
         pass
     name = os.path.basename(path)[:40]
-    full = os.path.join(d, "full-" + h + ".jpg")
+    full = os.path.join(d, "fullhd-" + h + ".jpg")
     if os.path.splitext(path)[1].lower() not in VIDEO_EXT:
         if not os.path.exists(full) and path and os.path.exists(path):
             _keep_full(h, path)
+        if not os.path.exists(full):  # de antes (a 466 px)
+            full = os.path.join(d, "full-" + h + ".jpg")
         return (open(full, "rb").read(), "img", name) if os.path.exists(full) else None
     avi = os.path.join(d, "big-" + h + ".avi")
     if not os.path.exists(avi) and not make_video(h):
