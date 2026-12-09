@@ -19,7 +19,10 @@ def tmux_answer(pane, qs, ans):
     def screen():
         return subprocess.run(["tmux", "capture-pane", "-p", "-t", pane], capture_output=True, text=True, timeout=5).stdout
     for q, a in zip(qs, ans):
-        idx = next((i for i, o in enumerate(q["o"]) if o == a or a.startswith(o.rstrip("…")) or o.startswith(a)), None)
+        # exacta primero; si el puente la corto ("…"), la que empiece igual
+        idx = next((i for i, o in enumerate(q["o"]) if o == a), None)
+        if idx is None and a.endswith("…"):
+            idx = next((i for i, o in enumerate(q["o"]) if o.startswith(a.rstrip("…"))), None)
         if idx is None:
             return False
         for _ in range(20):  # que la pregunta este en pantalla

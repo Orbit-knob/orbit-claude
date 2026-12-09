@@ -281,7 +281,8 @@ while True:
         except Exception:
             pass
     for sid in [k for k in sent if k not in live]:  # se cerro
-        call("/v1/sess", {"sid": sid, "s": "end", "c": ""})
+        if call("/v1/sess", {"sid": sid, "s": "end", "c": ""}) is None:
+            continue  # sin conexion: se reintenta en la siguiente vuelta
         del sent[sid]
         seen.pop(sid, None)
     try:  # cuanto lleva gastado la cuenta (lo deja la linea de estado de Claude Code)
