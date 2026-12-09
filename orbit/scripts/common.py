@@ -444,6 +444,12 @@ def chat_items(objs, maxn=80):
                 elif x.get("type") == "image":
                     flush()
                     out.append({"k": "i", "img": x.get("source") or {}, "me": True})
+                elif x.get("type") == "tool_result" and isinstance(x.get("content"), list):
+                    # una imagen que Claude abre (captura, foto...): en /rc se ve, asi que en ORBIT tambien
+                    for y in x["content"][:2]:
+                        if isinstance(y, dict) and y.get("type") == "image" and (y.get("source") or {}).get("type") == "base64":
+                            flush()
+                            out.append({"k": "i", "img": y.get("source"), "me": False})
         elif o.get("isApiErrorMessage"):  # un error del servicio (p. ej. el limite de uso): dicho en claro
             flush()
             tx = " ".join(str(x.get("text") or "") for x in (c if isinstance(c, list) else []) if isinstance(x, dict))
