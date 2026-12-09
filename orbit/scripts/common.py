@@ -222,20 +222,28 @@ def read_events(path, texts=150, max_bytes=64 << 20):
                             title = o.get("aiTitle") or o.get("summary") or ""
                         except Exception:
                             pass
-                    if not (ln.startswith(b'{"type":"user"') or ln.startswith(b'{"type":"assistant"')):
+                    if not (ln.startswith(b'{"type":"user"') or ln.startswith(b'{"type":"assistant"')) and b'"queued_command"' not in ln:
                         continue
-                elif b'"type":"user"' not in ln and b'"type":"assistant"' not in ln:
+                elif b'"type":"user"' not in ln and b'"type":"assistant"' not in ln and b'"queued_command"' not in ln:
                     continue
                 try:
                     o = json.loads(ln)
                 except Exception:
                     continue
-                if o.get("type") not in ("user", "assistant") or o.get("isSidechain") or o.get("isMeta") or o.get("isCompactSummary"):
+                at = o.get("attachment") if o.get("type") == "attachment" else None
+                if isinstance(at, dict):  # lo que mandas mientras Claude trabaja (desde ORBIT o escrito): tambien es tuyo
+                    pr = at.get("prompt") if at.get("type") == "queued_command" else None
+                    if not isinstance(pr, str) or not pr.strip():
+                        continue
+                    o = {"type": "user", "message": {"role": "user", "content": pr}, "timestamp": o.get("timestamp")}
+                c0 = (o.get("message") or {}).get("content")
+                orbit_msg = isinstance(c0, str) and c0.startswith('<channel source="plugin:orbit')  # lo que mandas desde ORBIT (va como meta)
+                if o.get("type") not in ("user", "assistant") or o.get("isSidechain") or (o.get("isMeta") and not orbit_msg) or o.get("isCompactSummary"):
                     continue
                 objs.append(o)
                 c = (o.get("message") or {}).get("content")
                 if isinstance(c, str):
-                    got += not c.startswith("<")
+                    got += not c.startswith("<") or c.startswith("<channel")
                 elif isinstance(c, list) and any(isinstance(x, dict) and x.get("type") == "text" for x in c):
                     got += 1
     objs.reverse()
