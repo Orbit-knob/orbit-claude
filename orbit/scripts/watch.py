@@ -142,6 +142,63 @@ def limit_notice(sid, name, lim):
     if limit_once(lim["t"]):
         call("/v1/event", {"t": name.split(" · ")[0][:40], "m": lim["t"], "k": "limit", "sid": sid})
 
+def wyoming_stt(wav, host, port=10300, lang="es"):
+    """Pasa un WAV (16 kHz, mono, 16 bits) a texto con un Whisper por Wyoming (el de Home Assistant)."""
+    import socket
+    pcm = wav[44:] if wav[:4] == b"RIFF" else wav
+    s = socket.create_connection((host, port), timeout=20)
+    def ev(t, data=None, payload=b""):
+        d = json.dumps(data or {}).encode()
+        h = {"type": t, "data_length": len(d), "payload_length": len(payload)}
+        s.sendall(json.dumps(h).encode() + b"\n" + d + payload)
+    ev("transcribe", {"language": lang})
+    fmt = {"rate": 16000, "width": 2, "channels": 1}
+    ev("audio-start", fmt)
+    for i in range(0, len(pcm), 8000):
+        ev("audio-chunk", fmt, pcm[i:i + 8000])
+    ev("audio-stop", {})
+    f = s.makefile("rb")
+    try:
+        while True:
+            line = f.readline()
+            if not line:
+                return None
+            h = json.loads(line)
+            d = json.loads(f.read(h.get("data_length", 0)) or b"{}") if h.get("data_length") else h.get("data", {})
+            if h.get("payload_length"):
+                f.read(h["payload_length"])
+            if h.get("type") == "transcript":
+                return str((d or {}).get("text", "")).strip()
+    finally:
+        s.close()
+
+def stt_hosts():
+    """Donde hay un Whisper por Wyoming: el de este ordenador (ORBIT_WHISPER=host[:puerto]) o los de siempre."""
+    env = os.environ.get("ORBIT_WHISPER", "")
+    out = []
+    if env:
+        h, _, pt = env.partition(":")
+        out.append((h, int(pt or 10300)))
+    out += [("127.0.0.1", 10300), ("100.108.88.36", 10300)]
+    return out
+
+def stt_job(jid):
+    import urllib.request
+    tok, relay = conf()
+    try:
+        r = urllib.request.Request(relay + "/v1/sttget?id=" + jid, headers={"Authorization": "Bearer " + tok, "User-Agent": "orbit-claude-plugin/1"})
+        wav = urllib.request.urlopen(r, timeout=15).read()
+    except Exception:
+        return
+    for h, pt in stt_hosts():
+        try:
+            t = wyoming_stt(wav, h, pt)
+            if t is not None:
+                call("/v1/sttres", {"id": jid, "text": t}, timeout=10)
+                return
+        except Exception:
+            continue
+
 def wants():
     """ORBIT pide ver en grande una foto o un video de la conversacion (al tocarlo): se convierte y se le manda."""
     while True:
@@ -151,7 +208,10 @@ def wants():
             continue
         for w in r.get("q", []):
             try:
-                send_big(w.get("h"))
+                if w.get("stt"):  # voz de ORBIT para pasar a texto (se acabo el cupo gratis de la nube)
+                    threading.Thread(target=stt_job, args=(w["stt"],), daemon=True).start()
+                else:
+                    send_big(w.get("h"))
             except Exception:
                 pass
 
