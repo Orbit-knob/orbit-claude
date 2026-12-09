@@ -424,7 +424,9 @@ def chat_items(objs, maxn=80):
             except Exception:
                 continue
         ty = o.get("type")
-        if ty not in ("user", "assistant") or o.get("isMeta") or o.get("isSidechain") or o.get("isCompactSummary"):
+        c0 = (o.get("message") or {}).get("content")
+        orbit_msg = ty == "user" and isinstance(c0, str) and c0.startswith('<channel source="plugin:orbit')  # (va marcado como meta)
+        if ty not in ("user", "assistant") or (o.get("isMeta") and not orbit_msg) or o.get("isSidechain") or o.get("isCompactSummary"):
             continue
         c = (o.get("message") or {}).get("content")
         if ty == "user":
@@ -434,6 +436,9 @@ def chat_items(objs, maxn=80):
                     continue
                 if x.get("type") == "text":
                     tx = str(x.get("text") or "").strip()
+                    m = re.match(r'<channel source="[^"]*orbit[^"]*"[^>]*>\s*(.*?)\s*</channel>', tx, re.S)
+                    if m:  # lo que dictas o escribes en ORBIT tambien es tuyo: se ve como mensaje
+                        tx = m.group(1)
                     if not tx or tx.startswith("<"):
                         continue
                     flush()
